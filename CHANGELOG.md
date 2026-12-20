@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.2](https://github.com/gigaverse-app/pytest-selective/compare/v1.11.1...v1.11.2) (2026-12-20)
+
+
+### Performance
+
+* **action:** reuse caller uv and allow default-branch-only graph cache saves ([#189](https://github.com/gigaverse-app/pytest-selective/issues/189)) ([664836e](https://github.com/gigaverse-app/pytest-selective/commit/664836e007231203ce55050036c1454d891ef353))
+
 ## [1.11.1](https://github.com/gigaverse-app/pytest-selective/compare/v1.11.0...v1.11.1) (2026-11-27)
 
 
