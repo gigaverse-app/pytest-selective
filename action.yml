@@ -68,6 +68,11 @@ inputs:
     description: 1 preserves the legacy explanation schema; 2 includes the actual planner reasons. Use 2 with a compatible
       reporter.
     default: '1'
+  save-cache:
+    description: 'When to save the updated graph cache: ''true'' saves on every cache miss, ''default-branch'' saves only
+      on the repository default branch or warm-only runs (avoiding branch-local PR cache uploads on the critical path), and
+      ''false'' skips saving.'
+    default: 'true'
 outputs:
   base:
     description: The base the selection was made from; `alternate-base` when it selected fewer tests.
@@ -119,3 +124,4 @@ runs:
       explanation-artifact: ${{ inputs.explanation-artifact }}
       graph-base: ${{ inputs.graph-base }}
       explanation-format: ${{ inputs.explanation-format }}
+      save-cache: ${{ inputs.save-cache }}

@@ -69,6 +69,12 @@ inputs:
   explanation-format:
     description: '1 preserves the legacy explanation schema; 2 includes the actual planner reasons. Use 2 with a compatible reporter.'
     default: '1'
+  save-cache:
+    description: >-
+      When to save the updated graph cache: 'true' saves on every cache miss, 'default-branch' saves
+      only on the repository default branch or warm-only runs (avoiding branch-local PR cache uploads
+      on the critical path), and 'false' skips saving.
+    default: 'true'
 outputs:
   base:
     value: ${{ steps.select.outputs.base }}
@@ -106,7 +112,17 @@ runs:
       run: |
         echo "started=$(python3 -c 'import time; print(time.monotonic())')" >> "$GITHUB_OUTPUT"
         rm -f test-impact-cli-timings.json test-impact-timings.json
-    - uses: astral-sh/setup-uv@v10.0.1
+    - name: Discover caller uv
+      id: caller-uv
+      shell: bash
+      run: |
+        if uv_path=$(type -P uv) && [ -x "$uv_path" ]; then
+          echo "available=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "available=false" >> "$GITHUB_OUTPUT"
+        fi
+    - if: ${{ steps.caller-uv.outputs.available != 'true' }}
+      uses: astral-sh/setup-uv@v10.0.1
       with:
         enable-cache: false
     - name: Resolve graph cache identity
@@ -233,7 +249,11 @@ runs:
         overwrite: true
         retention-days: 7
     - name: Save graph cache
-      if: ${{ steps.cache-keys.outputs.key != '' && steps.graph-cache.outputs.cache-hit != 'true' && hashFiles('.test-impact/cache.sqlite3') != '' }}
+      if: >-
+        ${{ steps.cache-keys.outputs.key != '' && steps.graph-cache.outputs.cache-hit != 'true' &&
+        hashFiles('.test-impact/cache.sqlite3') != '' &&
+        (inputs.save-cache == 'true' || (inputs.save-cache == 'default-branch' &&
+        (inputs.warm-only == 'true' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))) }}
       continue-on-error: true
       uses: actions/cache/save@v5
       with:
