@@ -50,3 +50,16 @@ def test_plan_lanes_uploads_its_plan_unless_the_artifact_name_is_empty():
     (upload,) = [step for step in action["runs"]["steps"] if "upload-artifact" in step.get("uses", "")]
     assert upload["if"] == "${{ inputs.artifact-name != '' }}"
     assert upload["with"]["name"] == "${{ inputs.artifact-name }}"
+
+
+def test_test_impact_reuses_caller_uv_and_gates_graph_cache_save():
+    action = yaml.safe_load((ROOT / "actions" / "test-impact" / "action.yml").read_text())
+    assert action["inputs"]["save-cache"]["default"] == "true"
+    steps = action["runs"]["steps"]
+    discover = next(step for step in steps if step.get("id") == "caller-uv")
+    setup_uv = next(step for step in steps if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"))
+    assert steps.index(discover) < steps.index(setup_uv)
+    assert setup_uv["if"] == "${{ steps.caller-uv.outputs.available != 'true' }}"
+    save = next(step for step in steps if step.get("name") == "Save graph cache")
+    assert "inputs.save-cache == 'default-branch'" in save["if"]
+    assert "github.event.repository.default_branch" in save["if"]
