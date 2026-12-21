@@ -3,7 +3,7 @@
 CI plans its lanes with CI-esta's `plan-work`, which reads them from the workflows and .github/test-lanes.json, so
 the routing can only be checked with CI-esta installed. The `quality` job, which never skips, runs:
 
-    uv run --no-project --python 3.14 --with "ci-esta[selection]>=1.12.0,<2.0.0" python scripts/check_lane_routing.py
+    uv run --no-project --python 3.14 --with "ci-esta[selection]>=1.48.0,<2.0.0" python scripts/check_lane_routing.py
 
 The checkout's tracked files, including uncommitted edits, become the first commit of a temporary repository. Each
 row commits a one-line change to one path, plans it against that first commit, and resets.
@@ -15,8 +15,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+from ci_esta.testing.gha_expressions import evaluate_value
 from ci_esta.testing.lane_inference import resolve
 from ci_esta.testing.work_plan import plan_work
+from ci_esta.testing.workflow_helpers import find_step, gate_requires, job_admitted
 
 ROOT = Path(__file__).resolve().parents[1]
 LANE_FILE = Path(".github/test-lanes.json")
@@ -111,7 +114,43 @@ def copy_tracked(repo: Path) -> str:
     return git(repo, "rev-parse", "HEAD")
 
 
+def check_release_routing() -> None:
+    """An unavailable workspace classifier must preserve ordinary planning."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    planner = jobs["select-tests"]
+    steps = planner["steps"]
+    release = find_step(steps, "release")
+    github = {
+        "event_name": "pull_request",
+        "head_ref": release["with"]["branch"],
+        "event": {"pull_request": {"labels": []}},
+    }
+    assert job_admitted(release, {"github": github})
+    gate = "validation-gate"
+    required = {"quality", "distributions", "select-tests"}
+    assert set(jobs[gate]["needs"]) == required | {"tests", "pytest-minimum", "selection-contract"}
+    for flag in ("true", "false", ""):
+        verified = flag == "true"
+        results = {"release": {"outputs": {"release-only": flag}}}
+        context = {"steps": results, "github": github}
+        for step in steps[steps.index(release) + 1 :]:
+            assert job_admitted(step, context) != verified, step
+        if not verified:
+            results["plan"] = {"outputs": {"lanes": '{"package":true,"tests":true,"contracts":true}'}}
+        outputs = {key: evaluate_value(expr, context) for key, expr in planner["outputs"].items()}
+        needs = {"select-tests": {"result": "success", "outputs": outputs}}
+        for job in jobs[gate]["needs"]:
+            expected = not verified or job in required
+            if job != "select-tests":
+                needs[job] = {"result": "skipped"}
+                assert job_admitted(jobs[job], {"needs": needs}) == expected, job
+            assert gate_requires(jobs, job, {"needs": needs}, gate=gate) == expected, job
+        if verified:
+            assert not outputs["receipt"] and not outputs["contract-receipt"]
+
+
 def main() -> int:
+    check_release_routing()
     failures = []
     with tempfile.TemporaryDirectory(prefix="lane-routing-") as temporary:
         repo = Path(temporary)

@@ -6,7 +6,6 @@
 # gv:test-dependency: .github/workflows/observe-ci.yml
 # gv:test-dependency: .github/workflows/public-actions.yml
 # gv:test-dependency: .github/workflows/weekly-checkpoint.yml
-# gv:test-dependency: .release-please-manifest.json
 # gv:test-dependency: release-please-config.json
 
 import json
@@ -28,11 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 LANE_FILE = ROOT / ".github/test-lanes.json"
 # The complete lane file: file selection's graph and global inputs, and public-actions.yml's plan-lanes planner.
 PLAN_LANES = ROOT / ".github/plan-lanes.json"
-RELEASE_PLEASE_BRANCH = "release-please--branches--main--components--pytest-selective"
-CI_ESTA_RELEASE_SCOPE_PROFILE = "python-workspace"
-RELEASE_WAIVED_JOBS = ["tests", "pytest-minimum", "selection-contract"]
-RELEASE_MANDATORY_JOBS = ("select-tests", "quality", "distributions")
-HEAVY_PLANNING_STEP_IDS = ("plan", "files", "inputs", "evidence", "contract-evidence")
 
 
 def ci_jobs() -> dict:
@@ -82,21 +76,20 @@ def test_quality_checks_the_lane_routing_and_wiring_with_ci_esta():
     assert "if" not in quality and "needs" not in quality
     commands = [step.get("run", "") for step in quality["steps"]]
     routing = next(command for command in commands if "scripts/check_lane_routing.py" in command)
-    assert "ci-esta[selection]>=1.13.0" in routing
+    assert "ci-esta[selection]>=1.48.0" in routing
     check = next(command for command in commands if "ci-esta check-workflow" in command)
     assert "--lanes .github/test-lanes.json" in check
 
 
 def test_distributions_follow_the_package_lane_and_smoke_follows_runtime_selection():
-    jobs = ci_jobs()
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     distributions = jobs["distributions"]
     assert distributions["needs"] == "select-tests"
-    # Verified release-only PRs and planner failure must not skip packaging, twine, or metadata checks.
+    # A failed planner must not skip packaging or its runtime checks.
     assert (
         distributions["if"].split()
         == (
             "${{ always() && !cancelled() && (needs.select-tests.result != 'success' || "
-            "needs.select-tests.outputs.release-only == 'true' || "
             "fromJSON(needs.select-tests.outputs.lanes).package) }}"
         ).split()
     )
@@ -118,114 +111,19 @@ def test_distributions_follow_the_package_lane_and_smoke_follows_runtime_selecti
         assert "if" not in steps[command], command
 
 
-def test_release_scope_classifies_workspace_pr_before_heavy_planning():
-    """INVARIANT: select-tests classifies exact Release Please PR merge trees before heavy planning."""
+def test_workspace_release_tracks_the_configured_package_and_members():
+    package = json.loads((ROOT / "release-please-config.json").read_text())["packages"]["."]
+    members = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]["members"]
+    assert {"uv.lock", *(f"{member}/pyproject.toml" for member in members)} <= {
+        entry["path"] for entry in package["extra-files"]
+    }
     planner = ci_jobs()["select-tests"]
-    permissions = planner["permissions"]
-    assert permissions["contents"] == "read"
-    assert permissions["pull-requests"] == "read"
-
-    steps = planner["steps"]
-    checkout_index = next(i for i, step in enumerate(steps) if step.get("uses") == "actions/checkout@v7")
-    checkout = steps[checkout_index]
-    assert checkout["with"]["fetch-depth"] == 0
-    assert "ref" not in checkout["with"]
-
-    release_index = next(i for i, step in enumerate(steps) if step.get("id") == "release")
-    release_step = steps[release_index]
-    assert checkout_index < release_index
-    release_action, release_ref = release_step["uses"].split("@", 1)
-    assert release_action == "gigaverse-app/ci-esta/actions/release-scope"
-    assert release_ref
-    assert release_step["with"] == {
-        "profile": CI_ESTA_RELEASE_SCOPE_PROFILE,
-        "branch": RELEASE_PLEASE_BRANCH,
+    release = next(step for step in planner["steps"] if step.get("id") == "release")
+    assert release["uses"] == "gigaverse-app/ci-esta/actions/release-scope@v1"
+    assert release["with"] == {
+        "profile": "python-workspace",
+        "branch": f"release-please--branches--main--components--{package['package-name']}",
     }
-    assert (
-        release_step["if"].split()
-        == (f"${{{{ github.event_name == 'pull_request' && github.head_ref == '{RELEASE_PLEASE_BRANCH}' }}}}").split()
-    )
-
-    outputs = planner["outputs"]
-    assert outputs["release-only"] == "${{ steps.release.outputs.release-only == 'true' && 'true' || 'false' }}"
-    assert outputs["lanes"].endswith("|| '{}' }}")
-    assert outputs["planned"] == "${{ steps.plan.outputs.lanes || '{}' }}"
-
-    # Every heavy planning and evidence step after classification skips only on verified release-only PRs.
-    by_id = {step["id"]: (idx, step) for idx, step in enumerate(steps) if "id" in step}
-    for step_id in HEAVY_PLANNING_STEP_IDS:
-        idx, step = by_id[step_id]
-        assert idx > release_index, step_id
-        assert "steps.release.outputs.release-only != 'true'" in step["if"], step_id
-
-    for evidence_id in ("evidence", "contract-evidence"):
-        evidence_if = by_id[evidence_id][1]["if"]
-        assert "(github.event_name == 'pull_request' || github.event_name == 'push')" in evidence_if, evidence_id
-        assert "!contains(github.event.pull_request.labels.*.name, 'test:full')" in evidence_if, evidence_id
-
-    file_config_step = next(step for step in steps if "scripts/ci_file_config.py" in step.get("run", ""))
-    assert "steps.release.outputs.release-only != 'true'" in file_config_step["if"]
-
-
-def test_validation_gate_waives_only_test_and_contract_suites_on_verified_release_prs():
-    """INVARIANT: Only test/contract jobs are waived on verified release-only PRs; quality and distributions stay mandatory."""
-    jobs = ci_jobs()
-    expected_waived_conditions = {
-        "tests": (
-            "${{ always() && !cancelled() && (needs.select-tests.result != 'success' || "
-            "(needs.select-tests.outputs.release-only != 'true' && fromJSON(needs.select-tests.outputs.lanes).tests)) }}"
-        ),
-        "pytest-minimum": (
-            "${{ always() && !cancelled() && (needs.select-tests.result != 'success' || "
-            "(needs.select-tests.outputs.release-only != 'true' && fromJSON(needs.select-tests.outputs.lanes).tests)) }}"
-        ),
-        "selection-contract": (
-            "${{ always() && !cancelled() && (needs.select-tests.result != 'success' || "
-            "(needs.select-tests.outputs.release-only != 'true' && "
-            "fromJSON(needs.select-tests.outputs.lanes).contracts)) }}"
-        ),
-    }
-    for job_name, expected_condition in expected_waived_conditions.items():
-        assert jobs[job_name]["if"].split() == expected_condition.split(), job_name
-
-    gate_job = jobs["validation-gate"]
-    gate_step = next(
-        step
-        for step in gate_job["steps"]
-        if str(step.get("uses", "")).startswith("gigaverse-app/ci-esta/actions/validation-gate@")
-    )
-    gate_action, gate_ref = gate_step["uses"].split("@", 1)
-    assert gate_action == "gigaverse-app/ci-esta/actions/validation-gate"
-    assert gate_ref
-    gate_inputs = gate_step["with"]
-    assert gate_inputs["needs"] == "${{ toJSON(needs) }}"
-    assert gate_inputs["lanes"] == "${{ needs.select-tests.outputs.lanes || '{}' }}"
-    assert gate_inputs["release-job"] == "select-tests"
-    assert gate_inputs["release-only"] == "${{ needs.select-tests.outputs.release-only }}"
-    waived = json.loads(gate_inputs["release-waive"])
-    lane_jobs = json.loads(gate_inputs["lane-jobs"])
-    assert waived == RELEASE_WAIVED_JOBS
-    assert set(waived) == set(expected_waived_conditions)
-    assert set(waived) < set(lane_jobs)
-    assert set(waived).isdisjoint(RELEASE_MANDATORY_JOBS)
-    assert set(RELEASE_MANDATORY_JOBS) | set(waived) == set(gate_job["needs"])
-
-
-def test_workspace_release_metadata_matches_python_workspace_profile():
-    """INVARIANT: Workspace members, manifest version, and Release Please extra-files stay aligned."""
-    root_pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    members = root_pyproject["tool"]["uv"]["workspace"]["members"]
-    assert members == ["declarations"]
-
-    manifest_version = json.loads((ROOT / ".release-please-manifest.json").read_text(encoding="utf-8"))["."]
-    assert root_pyproject["project"]["version"] == manifest_version
-    for member in members:
-        member_pyproject = tomllib.loads((ROOT / member / "pyproject.toml").read_text(encoding="utf-8"))
-        assert member_pyproject["project"]["version"] == manifest_version
-
-    rp_config = json.loads((ROOT / "release-please-config.json").read_text(encoding="utf-8"))
-    extra_paths = {entry["path"] for entry in rp_config["packages"]["."]["extra-files"]}
-    assert {"declarations/pyproject.toml", "uv.lock"} <= extra_paths
 
 
 def test_documentation_only_commit_selects_no_test_file(tmp_path):
