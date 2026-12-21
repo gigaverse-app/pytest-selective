@@ -134,7 +134,9 @@ def test_release_scope_classifies_workspace_pr_before_heavy_planning():
     release_index = next(i for i, step in enumerate(steps) if step.get("id") == "release")
     release_step = steps[release_index]
     assert checkout_index < release_index
-    assert release_step["uses"].startswith("gigaverse-app/ci-esta/actions/release-scope@")
+    release_action, release_ref = release_step["uses"].split("@", 1)
+    assert release_action == "gigaverse-app/ci-esta/actions/release-scope"
+    assert release_ref
     assert release_step["with"] == {
         "profile": CI_ESTA_RELEASE_SCOPE_PROFILE,
         "branch": RELEASE_PLEASE_BRANCH,
@@ -155,6 +157,11 @@ def test_release_scope_classifies_workspace_pr_before_heavy_planning():
         idx, step = by_id[step_id]
         assert idx > release_index, step_id
         assert "steps.release.outputs.release-only != 'true'" in step["if"], step_id
+
+    for evidence_id in ("evidence", "contract-evidence"):
+        evidence_if = by_id[evidence_id][1]["if"]
+        assert "(github.event_name == 'pull_request' || github.event_name == 'push')" in evidence_if, evidence_id
+        assert "!contains(github.event.pull_request.labels.*.name, 'test:full')" in evidence_if, evidence_id
 
     file_config_step = next(step for step in steps if "scripts/ci_file_config.py" in step.get("run", ""))
     assert "steps.release.outputs.release-only != 'true'" in file_config_step["if"]
@@ -181,19 +188,27 @@ def test_validation_gate_waives_only_test_and_contract_suites_on_verified_releas
     for job_name, expected_condition in expected_waived_conditions.items():
         assert jobs[job_name]["if"].split() == expected_condition.split(), job_name
 
+    gate_job = jobs["validation-gate"]
     gate_step = next(
         step
-        for step in jobs["validation-gate"]["steps"]
+        for step in gate_job["steps"]
         if str(step.get("uses", "")).startswith("gigaverse-app/ci-esta/actions/validation-gate@")
     )
+    gate_action, gate_ref = gate_step["uses"].split("@", 1)
+    assert gate_action == "gigaverse-app/ci-esta/actions/validation-gate"
+    assert gate_ref
     gate_inputs = gate_step["with"]
     assert gate_inputs["needs"] == "${{ toJSON(needs) }}"
     assert gate_inputs["lanes"] == "${{ needs.select-tests.outputs.lanes || '{}' }}"
     assert gate_inputs["release-job"] == "select-tests"
     assert gate_inputs["release-only"] == "${{ needs.select-tests.outputs.release-only }}"
     waived = json.loads(gate_inputs["release-waive"])
+    lane_jobs = json.loads(gate_inputs["lane-jobs"])
     assert waived == RELEASE_WAIVED_JOBS
+    assert set(waived) == set(expected_waived_conditions)
+    assert set(waived) < set(lane_jobs)
     assert set(waived).isdisjoint(RELEASE_MANDATORY_JOBS)
+    assert set(RELEASE_MANDATORY_JOBS) | set(waived) == set(gate_job["needs"])
 
 
 def test_workspace_release_metadata_matches_python_workspace_profile():
