@@ -33,10 +33,13 @@ jobs:
       # The contract receipt covers the replay inputs and its verified report.
       CONTRACT_LANE_JOBS: '{"selection":"Selection contract (Quint)"}'
     outputs:
-      # Planned lanes after reuse: a reusing lane is false only when every one of its jobs is proven by a receipt.
-      lanes: ${{ steps.contract-evidence.outputs.admitted-lanes || steps.plan.outputs.lanes }}
-      # The plan before reuse, for steps that follow changed runtime inputs rather than test execution.
-      planned: ${{ steps.plan.outputs.lanes }}
+      # Only package validation runs alongside quality on a verified release.
+      # Absent test lanes still require an explicit waiver at the gate.
+      lanes: >-
+        ${{ steps.release.outputs.release-only == 'true' && '{"package":true}' ||
+            steps.contract-evidence.outputs.admitted-lanes || steps.plan.outputs.lanes || '{}' }}
+      planned: ${{ steps.plan.outputs.lanes || '{}' }}
+      release-only: ${{ steps.release.outputs.release-only }}
       mode: ${{ steps.files.outputs.mode }}
       files: ${{ steps.files.outputs.test_roots_json }}
       receipt: ${{ steps.evidence.outputs.receipt }}
@@ -51,24 +54,37 @@ jobs:
       - name: "PR evidence #${{ github.event.pull_request.number }} head ${{ github.event.pull_request.head.sha }}"
         if: github.event_name == 'pull_request'
         run: 'true'
+      - name: Classify Release Please merge tree
+        id: release
+        if: >-
+          ${{ github.event_name == 'pull_request' &&
+              github.head_ref == 'release-please--branches--main--components--pytest-selective' }}
+        uses: gigaverse-app/ci-esta/actions/release-scope@v1
+        with:
+          profile: python-workspace
+          branch: release-please--branches--main--components--pytest-selective
       - id: plan
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         uses: gigaverse-app/ci-esta/actions/plan-work@v1
         with:
           config: .github/test-lanes.json
       # File selection has no workflow graph, so it reads the complete lane file public-actions.yml plans with.
       - name: Share the repository graph and execution inputs with file selection
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         env:
           PYTHONPATH: src
         run: |
           uv run --no-project --python 3.14 --with pydantic==2.13.4 --with pyyaml==6.0.3 --with ./declarations \
             python scripts/ci_file_config.py "$RUNNER_TEMP/test-impact.json"
       - id: files
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         uses: ./
         with:
           config: ${{ runner.temp }}/test-impact.json
           full-roots: tests
       # Everything each reusing lane executes or reads, bound into its receipts.
       - id: inputs
+        if: ${{ steps.release.outputs.release-only != 'true' }}
         run: |
           echo "tests=$(jq -c .tests .github/validation-inputs.json)" >> "$GITHUB_OUTPUT"
           echo "contracts=$(jq -c .contracts .github/validation-inputs.json)" >> "$GITHUB_OUTPUT"
@@ -77,7 +93,8 @@ jobs:
       # Release (workflow_call), schedules, manual runs and the test:full label always execute.
       - id: evidence
         if: >-
-          ${{ (github.event_name == 'pull_request' || github.event_name == 'push') &&
+          ${{ steps.release.outputs.release-only != 'true' &&
+              (github.event_name == 'pull_request' || github.event_name == 'push') &&
               !contains(github.event.pull_request.labels.*.name, 'test:full') }}
         uses: gigaverse-app/ci-esta/actions/resolve-lane-evidence@v1
         with:
@@ -90,7 +107,8 @@ jobs:
           lane-keys: '{"tests":["py311-ubuntu","py311-windows","py311-macos","py314-ubuntu","py314-windows","py314-macos","minimum"]}'
       - id: contract-evidence
         if: >-
-          ${{ (github.event_name == 'pull_request' || github.event_name == 'push') &&
+          ${{ steps.release.outputs.release-only != 'true' &&
+              (github.event_name == 'pull_request' || github.event_name == 'push') &&
               !contains(github.event.pull_request.labels.*.name, 'test:full') }}
         uses: gigaverse-app/ci-esta/actions/resolve-lane-evidence@v1
         with:
@@ -119,13 +137,13 @@ jobs:
       - name: Check aggregate gate against the execution lanes
         run: >-
           uv run --no-project --python 3.14
-          --with "ci-esta[selection]>=1.13.0,<2.0.0"
+          --with "ci-esta[selection]>=1.48.0,<2.0.0"
           ci-esta check-workflow --workflow .github/workflows/ci.yml --lanes .github/test-lanes.json
       # Plans one-file changes with CI-esta against real commits and fails on any lane a change should not run.
       - name: Check the lane routing
         run: >-
           uv run --no-project --python 3.14
-          --with "ci-esta[selection]>=1.13.0,<2.0.0"
+          --with "ci-esta[selection]>=1.48.0,<2.0.0"
           python scripts/check_lane_routing.py
       - name: Validate GitHub Actions
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
@@ -270,3 +288,6 @@ jobs:
           needs: ${{ toJSON(needs) }}
           lanes: ${{ needs.select-tests.outputs.lanes || '{}' }}
           lane-jobs: '{"tests":["tests"],"pytest-minimum":["tests"],"distributions":["package"],"selection-contract":["contracts"]}'
+          release-job: select-tests
+          release-only: ${{ needs.select-tests.outputs.release-only }}
+          release-waive: '["tests","pytest-minimum","selection-contract"]'

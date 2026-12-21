@@ -40,9 +40,12 @@ check out or build source with that permission.
 ## Prepare and publish
 
 1. Let Release Please open or update the release PR, which updates the version,
-   changelog and the root package entry in `uv.lock`.
-2. Require green CI: hooks, Linux/Windows/macOS tests, minimum pytest, metadata,
-   and isolated wheel/sdist installation. Review the uploaded evidence.
+   changelog and both workspace package entries in `uv.lock`.
+2. Require green CI and review the uploaded evidence. When CI-esta verifies
+   a lockstep workspace version bump, the PR keeps quality checks and validates
+   the version and README in each wheel and source archive. A missing workspace
+   profile, an unverified diff, a rerun or `test:full` restores normal planning.
+   The release workflow still runs the cross-platform tests and installation checks.
 3. Merge the release PR when ready to publish. After successful main CI,
    Release Please creates tag `v<version>` and publishes its GitHub release.
 4. `release.yml` verifies that the tag exactly matches the package version,

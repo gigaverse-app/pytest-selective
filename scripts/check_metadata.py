@@ -10,9 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def check_metadata(raw: bytes, readme: str, project: str = "pytest-selective") -> None:
+def check_metadata(raw: bytes, readme: str, version: str, project: str = "pytest-selective") -> None:
     metadata = Parser(policy=email.policy.default).parsestr(raw.decode("utf-8"))
     assert metadata["Name"] == project, "wrong distribution name"
+    assert metadata.get_all("Version") == [version], "unexpected distribution version"
     assert metadata["Description-Content-Type"] == "text/markdown", "README must render as Markdown"
     description = metadata.get_payload()
     assert isinstance(description, str), "expected a text description"
@@ -31,13 +32,13 @@ def main() -> None:
         with zipfile.ZipFile(wheels[0]) as wheel:
             metadata = [name for name in wheel.namelist() if name.endswith(".dist-info/METADATA")]
             assert len(metadata) == 1
-            check_metadata(wheel.read(metadata[0]), readme, project)
+            check_metadata(wheel.read(metadata[0]), readme, version, project)
         with tarfile.open(sdists[0]) as sdist:
             metadata = [member for member in sdist if member.name.endswith("/PKG-INFO") and member.name.count("/") == 1]
             assert len(metadata) == 1
             stream = sdist.extractfile(metadata[0])
             assert stream is not None
-            check_metadata(stream.read(), readme, project)
+            check_metadata(stream.read(), readme, version, project)
         print(f"{project}: wheel and sdist contain the current Markdown README")
 
 

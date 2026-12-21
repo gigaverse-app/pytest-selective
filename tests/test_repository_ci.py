@@ -6,6 +6,7 @@
 # gv:test-dependency: .github/workflows/observe-ci.yml
 # gv:test-dependency: .github/workflows/public-actions.yml
 # gv:test-dependency: .github/workflows/weekly-checkpoint.yml
+# gv:test-dependency: release-please-config.json
 
 import json
 import tomllib
@@ -75,7 +76,7 @@ def test_quality_checks_the_lane_routing_and_wiring_with_ci_esta():
     assert "if" not in quality and "needs" not in quality
     commands = [step.get("run", "") for step in quality["steps"]]
     routing = next(command for command in commands if "scripts/check_lane_routing.py" in command)
-    assert "ci-esta[selection]>=1.13.0" in routing
+    assert "ci-esta[selection]>=1.48.0" in routing
     check = next(command for command in commands if "ci-esta check-workflow" in command)
     assert "--lanes .github/test-lanes.json" in check
 
@@ -108,6 +109,21 @@ def test_distributions_follow_the_package_lane_and_smoke_follows_runtime_selecti
         "uv run --locked python scripts/check_metadata.py",
     ):
         assert "if" not in steps[command], command
+
+
+def test_workspace_release_tracks_the_configured_package_and_members():
+    package = json.loads((ROOT / "release-please-config.json").read_text())["packages"]["."]
+    members = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]["members"]
+    assert {"uv.lock", *(f"{member}/pyproject.toml" for member in members)} <= {
+        entry["path"] for entry in package["extra-files"]
+    }
+    planner = ci_jobs()["select-tests"]
+    release = next(step for step in planner["steps"] if step.get("id") == "release")
+    assert release["uses"] == "gigaverse-app/ci-esta/actions/release-scope@v1"
+    assert release["with"] == {
+        "profile": "python-workspace",
+        "branch": f"release-please--branches--main--components--{package['package-name']}",
+    }
 
 
 def test_documentation_only_commit_selects_no_test_file(tmp_path):
