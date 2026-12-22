@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.1](https://github.com/gigaverse-app/pytest-selective/compare/v1.13.0...v1.13.1) (2026-12-22)
+
+
+### Bug fixes
+
+* **cache:** close the SQLite connection when the graph cache fails ([#198](https://github.com/gigaverse-app/pytest-selective/issues/198)) ([3ad9866](https://github.com/gigaverse-app/pytest-selective/commit/3ad9866eff64d49ec3aa26f832f5862c00726a64))
+
 ## [1.13.0](https://github.com/gigaverse-app/pytest-selective/compare/v1.12.0...v1.13.0) (2026-12-22)
 
 
