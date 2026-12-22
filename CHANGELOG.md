@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/gigaverse-app/pytest-selective/compare/v1.11.2...v1.12.0) (2026-12-22)
+
+
+### Features
+
+* **selection:** narrow a project's own version bump to the files that read it ([#194](https://github.com/gigaverse-app/pytest-selective/issues/194)) ([a0923ab](https://github.com/gigaverse-app/pytest-selective/commit/a0923ab65f737b325a69eb5cfad04a416fa2faf2))
+
 ## [1.11.2](https://github.com/gigaverse-app/pytest-selective/compare/v1.11.1...v1.11.2) (2026-12-20)
 
 
