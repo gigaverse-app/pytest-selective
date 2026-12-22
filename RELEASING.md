@@ -119,7 +119,7 @@ a success badge before verifying the published artifact.
 
 ## Conventional Commits to PyPI
 
-[Release Please](https://github.com/googleapis/release-please-action) owns version
+[Release Please](https://github.com/googleapis/release-please) owns version
 calculation and the release PR. `.github/workflows/release-please.yml` runs after
 successful push CI on the current `main` head. Ordinary feature/fix merges update
 the pending release PR; merging that PR is the publishing decision.
