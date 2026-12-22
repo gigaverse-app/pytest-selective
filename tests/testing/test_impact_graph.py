@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import warnings
@@ -89,6 +90,43 @@ def cache(tmp_path: Path):
     cache = GraphCache(tmp_path / "cache.sqlite3")
     yield cache
     cache.close()
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Whether each SQLite connection opened during the test is still open, on Pythons that never warn about it too."""
+    states: list[bool] = []
+    connect = sqlite3.connect
+
+    class Tracked(sqlite3.Connection):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.index = len(states)
+            states.append(True)
+
+        def close(self) -> None:
+            super().close()
+            states[self.index] = False
+
+    monkeypatch.setattr(sqlite3, "connect", lambda path: connect(path, factory=Tracked))
+    return states
+
+
+def test_a_cache_that_cannot_be_opened_leaves_no_connection_open(tmp_path: Path, opened: list[bool]) -> None:
+    path = tmp_path / "cache.sqlite3"
+    path.write_bytes(b"not a database" * 100)
+    # The caller gets no cache to close: it reports the error and runs the full suite.
+    with pytest.raises(sqlite3.DatabaseError, match="not a database"):
+        GraphCache(path)
+    assert opened == [False]
+
+
+def test_a_cache_that_cannot_be_trimmed_still_closes_its_connection(tmp_path: Path, opened: list[bool]) -> None:
+    cache = GraphCache(tmp_path / "cache.sqlite3")
+    cache.connection.execute("DROP TABLE cache")
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        cache.close()
+    assert opened == [False]
 
 
 def test_transitive_imports_select_only_dependents(repo: Path, config: ImpactConfig, cache: GraphCache) -> None:

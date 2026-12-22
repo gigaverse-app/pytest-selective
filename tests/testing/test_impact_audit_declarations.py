@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,8 @@ def repo(tmp_path: Path) -> Path:
 
 
 def plan(repo: Path, tmp_path: Path, *reads: str):
-    snapshot = GraphCache(tmp_path / "cache.sqlite3").snapshot(repo, "HEAD", CONFIG)
+    with closing(GraphCache(tmp_path / "cache.sqlite3")) as cache:
+        snapshot = cache.snapshot(repo, "HEAD", CONFIG)
     records = [AuditRecord(inputs={TEST: list(reads)})]
     return plan_declarations(audit(snapshot, records, CONFIG), snapshot, records)
 

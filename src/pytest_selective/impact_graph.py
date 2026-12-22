@@ -7,6 +7,7 @@ invalidates module resolution, including previously unresolved names.
 
 import ast
 import configparser
+import contextlib
 import fnmatch
 import functools
 import hashlib
@@ -653,24 +654,29 @@ class GraphCache:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path)
-        self.connection.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT, digest TEXT)")
+        try:
+            self.connection.execute("CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT, digest TEXT)")
+        except Exception:
+            # No caller receives this object, so none could close the connection.
+            self.connection.close()
+            raise
         self.parsed_blobs = 0
         self.snapshot_hits = 0
 
     def close(self) -> None:
-        # Bound transport cost independently of repository age or push count.
-        removed = 0
-        for namespace, limit in (("graph", 8), ("blob", 10000), ("name-scope", 10000)):
-            pattern = f"%:{namespace}:%"
-            removed += self.connection.execute(
-                "DELETE FROM cache WHERE key LIKE ? AND rowid NOT IN "
-                "(SELECT rowid FROM cache WHERE key LIKE ? ORDER BY rowid DESC LIMIT ?)",
-                (pattern, pattern, limit),
-            ).rowcount
-        self.connection.commit()
-        if removed:
-            self.connection.execute("VACUUM")
-        self.connection.close()
+        with contextlib.closing(self.connection):
+            # Bound transport cost independently of repository age or push count.
+            removed = 0
+            for namespace, limit in (("graph", 8), ("blob", 10000), ("name-scope", 10000)):
+                pattern = f"%:{namespace}:%"
+                removed += self.connection.execute(
+                    "DELETE FROM cache WHERE key LIKE ? AND rowid NOT IN "
+                    "(SELECT rowid FROM cache WHERE key LIKE ? ORDER BY rowid DESC LIMIT ?)",
+                    (pattern, pattern, limit),
+                ).rowcount
+            self.connection.commit()
+            if removed:
+                self.connection.execute("VACUUM")
 
     def get(self, key: str) -> str | None:
         row = self.connection.execute("SELECT value, digest FROM cache WHERE key=?", (key,)).fetchone()
