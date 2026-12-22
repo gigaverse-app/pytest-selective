@@ -717,7 +717,13 @@ class GraphCache:
         # Exemptions change no edge; editing them must not discard the resolved graph.
         signature = hashlib.sha256(
             config.model_dump_json(
-                exclude={"audit_exemptions", "floor_budget", "name_scoped_modules", "global_inputs"}
+                exclude={
+                    "audit_exemptions",
+                    "floor_budget",
+                    "name_scoped_modules",
+                    "global_inputs",
+                    "narrow_installed_version",
+                }
             ).encode()
         ).hexdigest()
         prefix = _cache_prefix()

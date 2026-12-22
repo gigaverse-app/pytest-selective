@@ -12,11 +12,19 @@ For a declared first-party package this module proves the lock and manifest diff
 package's pin, fetches both pinned commits from the declared repository, and returns the dotted
 names of the package modules that changed or import something that changed. Anything it cannot
 prove raises ``ValueError``, and the caller keeps the lock and manifest as global inputs.
+
+The project's own version is the other lock and manifest edit whose effect is knowable: a release
+commit rewrites it and installs nothing different. ``own_version_moves`` finds those bumps, alone or
+beside a pin move.
 """
 
+import ast
 import base64
+import copy
 import hashlib
 import os
+import posixpath
+import re
 import shutil
 import stat
 import subprocess
@@ -25,7 +33,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from pytest_selective.ast_imports import module_name, module_prefixes, within_modules
+from pytest_selective.ast_imports import module_name, module_prefixes, parse_ast, within_modules
 from pytest_selective.impact_graph import (
     GraphCache,
     inventory,
@@ -43,6 +51,14 @@ COMMIT_LENGTH = 40
 MAX_CACHED_COMMITS = 16
 #: Pin keys a uv source may use; a move between any of them is still only a pin move.
 PIN_KEYS = ("rev", "tag", "branch")
+MANIFEST_NAME = "pyproject.toml"
+LOCK_NAME = "uv.lock"
+#: Tables that hold a manifest's own version: PEP 621 and Poetry.
+VERSION_TABLES = (("project",), ("tool", "poetry"))
+#: Ways a Python file can read an installed project's version: the metadata APIs, and click's option.
+METADATA_READ = re.compile(
+    rb"importlib\s*\.\s*metadata|importlib\s+import\b[^\n]*\bmetadata|importlib_metadata|pkg_resources|version_option"
+)
 
 
 class PinMove(ImpactModel):
@@ -60,6 +76,18 @@ class PackageChange(ImpactModel):
     installed_files: list[str]
     #: Dotted names of package modules that changed or import something that changed.
     modules: list[str]
+
+
+class OwnVersionMoves(ImpactModel):
+    """Manifests and locks in which a tracked project's own version moved."""
+
+    #: The base document as it would read with the head's own versions, by path.
+    rebased: dict[str, dict[str, Any]] = {}
+    #: Files that differ in nothing but own versions.
+    version_only: set[str] = set()
+    #: One of the bumped projects is installed, so its metadata changes too.
+    installed: bool = False
+    reasons: list[str] = []
 
 
 def _toml(document: bytes, label: str) -> dict[str, Any]:
@@ -130,6 +158,125 @@ def _unpinned_manifest(document: dict[str, Any], spec: FirstPartyPackage) -> dic
     return normalized
 
 
+def _version_table(document: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    for key in keys:
+        document = document.get(key, {})
+    return document
+
+
+def _manifest_version(document: dict[str, Any]) -> str | None:
+    versions = (_version_table(document, keys).get("version") for keys in VERSION_TABLES)
+    return next((version for version in versions if isinstance(version, str)), None)
+
+
+def _local_projects(lock: str, document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The lock's root and workspace entries, by the manifest each one was locked from."""
+    projects: dict[str, dict[str, Any]] = {}
+    for entry in document.get("package", []):
+        source = entry.get("source", {})
+        directory = source.get("virtual", source.get("editable"))
+        if len(source) == 1 and isinstance(directory, str) and isinstance(entry.get("version"), str):
+            projects[posixpath.normpath(posixpath.join(posixpath.dirname(lock), directory, MANIFEST_NAME))] = entry
+    return projects
+
+
+def own_version_moves(
+    before: dict[str, bytes], after: dict[str, bytes], changed: set[str], *, installed_reviewed: bool
+) -> OwnVersionMoves:
+    """
+    Find changed manifests and locks in which a tracked project's own version moved.
+
+    ``before`` and ``after`` hold every ``pyproject.toml`` and ``uv.lock`` of each tree. A lock
+    records a project as ``virtual`` when it is not installed, so its version is visible only to code
+    that reads these files. An installed project's version is also in its package metadata, which any
+    installed package can report, so it moves only under the consumer's reviewed claim. A lock that
+    disagrees with the head's manifest is stale and proves nothing.
+    """
+
+    def parsed(documents: dict[str, bytes]) -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for path, content in documents.items():
+            try:
+                result[path] = _toml(content, path)
+            except ValueError:
+                continue  # An unreadable file proves nothing and stays a global input.
+        return result
+
+    moves = OwnVersionMoves()
+    changed = {path for path in changed if path in before and path in after}
+    if not changed:
+        return moves
+    old, new = parsed(before), parsed(after)
+    locks = {
+        path: (_local_projects(path, old[path]), _local_projects(path, new[path]))
+        for path in old.keys() & new.keys()
+        if PurePosixPath(path).name == LOCK_NAME
+    }
+
+    def refusal(project: str) -> str | None:
+        entries = [side[project] for sides in locks.values() for side in sides if project in side]
+        current = [heads[project]["version"] for _, heads in locks.values() if project in heads]
+        version = _manifest_version(new.get(project, {}))
+        if any(locked != version for locked in current):
+            return f"{LOCK_NAME} and {project} disagree about it"
+        if entries and all("virtual" in entry["source"] for entry in entries):
+            return None
+        if not installed_reviewed:
+            return "the project may be installed, where any package can read its version (narrow_installed_version)"
+        moves.installed = True
+        return None
+
+    def moved(path: str, project: str, base: str, head: str) -> bool:
+        if error := refusal(project):
+            moves.reasons.append(f"own version {base} -> {head} in {path} not narrowed: {error}")
+            return False
+        moves.reasons.append(f"own version {base} -> {head} in {path}")
+        return True
+
+    for path in sorted(changed & old.keys() & new.keys()):
+        rebased = copy.deepcopy(old[path])
+        if path in locks:
+            base_entries, head_entries = _local_projects(path, rebased), locks[path][1]
+            targets = [(project, entry, head_entries.get(project, {})) for project, entry in base_entries.items()]
+        else:
+            targets = [
+                (path, _version_table(rebased, keys), _version_table(new[path], keys)) for keys in VERSION_TABLES
+            ]
+        for project, base_table, head_table in targets:
+            base, head = base_table.get("version"), head_table.get("version")
+            if isinstance(base, str) and isinstance(head, str) and base != head and moved(path, project, base, head):
+                base_table["version"] = head
+                moves.rebased[path] = rebased
+        if moves.rebased.get(path) == new[path]:
+            moves.version_only.add(path)
+    return moves
+
+
+def version_readers(sources: dict[str, bytes], names: set[str], *, installed: bool) -> set[str]:
+    """
+    Python files whose code names one of the files ``names``, or reads installed metadata.
+
+    A global input needs no declaration, so a reader of one may have none; narrowing the input must
+    find it. A comment or a docstring reads nothing.
+    """
+
+    def reads(source: bytes) -> bool:
+        if installed and METADATA_READ.search(source):
+            return True
+        if not any(name.encode() in source for name in names):
+            return False
+        nodes = list(ast.walk(parse_ast(source)))
+        prose = {id(node.value) for node in nodes if isinstance(node, ast.Expr)}
+        literals = [node.value for node in nodes if isinstance(node, ast.Constant) and id(node) not in prose]
+        return any(
+            (isinstance(literal, str) and name in literal) or (isinstance(literal, bytes) and name.encode() in literal)
+            for literal in literals
+            for name in names
+        )
+
+    return {path for path, source in sources.items() if reads(source)}
+
+
 def first_party_pin_move(
     spec: FirstPartyPackage,
     *,
@@ -137,13 +284,18 @@ def first_party_pin_move(
     after_lock: bytes,
     before_manifest: bytes | None,
     after_manifest: bytes | None,
+    rebased: dict[str, dict[str, Any]] | None = None,
 ) -> PinMove:
     """
     Prove the lock and manifest differ only in ``spec``'s pin, and name both commits.
 
+    ``rebased`` replaces a base document with one already carrying the head's own project versions.
+
     Raises ``ValueError`` describing whatever else changed, or why the pin cannot be read.
     """
-    before, after = _toml(before_lock, spec.lock), _toml(after_lock, spec.lock)
+    rebased = rebased or {}
+    before = rebased.get(spec.lock) or _toml(before_lock, spec.lock)
+    after = _toml(after_lock, spec.lock)
     move = PinMove(
         old=_locked_commit(before, spec, f"base {spec.lock}"),
         new=_locked_commit(after, spec, f"head {spec.lock}"),
@@ -155,7 +307,8 @@ def first_party_pin_move(
     if (before_manifest is None) != (after_manifest is None):
         raise ValueError(f"{spec.manifest} was added or removed")
     if before_manifest is not None and after_manifest is not None:
-        old_manifest = _unpinned_manifest(_toml(before_manifest, spec.manifest), spec)
+        old_document = rebased.get(spec.manifest) or _toml(before_manifest, spec.manifest)
+        old_manifest = _unpinned_manifest(old_document, spec)
         new_manifest = _unpinned_manifest(_toml(after_manifest, spec.manifest), spec)
         if old_manifest != new_manifest:
             raise ValueError(f"{spec.manifest} changes more than the {spec.name} pin")

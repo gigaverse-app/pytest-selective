@@ -32,6 +32,7 @@ Python versions retain coverage, including interpreter-specific execution paths.
 | Human-readable dependency paths and startup-floor analysis | [Explanation tests](../tests/testing/test_impact_explanation.py) |
 | Runtime reads and recorder behavior | [Audit tests](../tests/testing/test_impact_audit.py) |
 | Optional narrowing of first-party package pin changes | [First-party tests](../tests/testing/test_impact_first_party.py) |
+| Narrowing of a project's own version bump | [Own-version tests](../tests/testing/test_impact_own_version.py) |
 | Name-level narrowing with conservative escape paths | [Name-scope tests](../tests/testing/test_impact_name_scope.py) |
 | Duration-aware shard plans | [Sharding tests](../tests/testing/test_pytest_sharding.py) |
 | Public install and command workflow | [Tutorial](../scripts/tutorial.py), [distribution smoke checks](../scripts/smoke_distribution.py) |
