@@ -42,6 +42,17 @@ The portable declaration parser has its own package and contract:
 | `pytest_selective.checkpoint` | `full_checkpoint_reason` |
 | `pytest_selective.pytest_sharding` | `load_durations`, `merge_duration_files`, `plan_shard_count`, `plan_shards`, `write_shard_files` |
 
+`plan_shards` and `plan_shard_count` accept `split_files`, and `ShardPlan.parts` lists the files a
+shard runs only in part. Both default to whole files. See
+[Split a slow test file](configuration.md#split-a-slow-test-file-between-shards).
+
+## Files divided between sessions
+
+| Module | Names |
+| --- | --- |
+| `pytest_selective.file_parts` | `PART_PROPERTY`, `CollectedPart`, `FilePart` |
+| `pytest_selective.plugin` | `collected_parts` |
+
 ## Hygiene and expansion
 
 | Module | Names |

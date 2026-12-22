@@ -578,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
                     _measured_durations(args.durations),
                     max_shards=args.max_shards,
                     shard_seconds=args.shard_seconds,
+                    split_files=config.split_files,
                 )
                 with args.github_output.open("a", encoding="utf-8") as output:
                     output.write(f"base={base}\n")

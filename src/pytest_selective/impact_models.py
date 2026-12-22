@@ -3,7 +3,7 @@
 import hashlib
 import json
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from selective_deps import (
@@ -32,6 +32,9 @@ from pytest_selective.test_inventory import TEST_FILE_PATTERNS
 SECTION_ONLY_PYTEST_CONFIG = frozenset({"tox.ini", "setup.cfg"})
 #: The fingerprint releases up to 1.1.1 recorded for such a file without a pytest section.
 EMPTY_SECTIONS_FINGERPRINT = hashlib.sha256(json.dumps({}).encode()).hexdigest()
+
+
+PathValues = TypeVar("PathValues", list[str], dict[str, int])
 
 
 class ImpactModel(BaseModel):
@@ -191,6 +194,11 @@ class ImpactConfig(ImpactModel):
     #: is not installed and needs no claim. Read at selection only, so excluded from the graph's
     #: cache signature.
     narrow_installed_version: bool = False
+    #: Slow test files the shard planner may divide, by path or glob, with the most parts each may
+    #: have. A part repeats the file's module and session fixtures, and cases that depend on the order
+    #: within the file must not be listed. Read by shard planning only, so excluded from the graph's
+    #: cache signature.
+    split_files: dict[str, Annotated[int, Field(ge=1)]] = Field(default_factory=dict)
     pytest_policy: dict[str, str] = Field(default_factory=dict)
     #: Repository-relative files passed through pytest -c; fingerprint their complete contents.
     pytest_config_files: list[str] = Field(default_factory=list)
@@ -238,9 +246,9 @@ class ImpactConfig(ImpactModel):
             raise ValueError("name_scoped_modules declares a file more than once")
         return modules
 
-    @field_validator("module_roots", "test_roots", "always_run", "ignored_changes", "global_inputs")
+    @field_validator("module_roots", "test_roots", "always_run", "ignored_changes", "global_inputs", "split_files")
     @classmethod
-    def relative_paths(cls, values: list[str]) -> list[str]:
+    def relative_paths(cls, values: PathValues) -> PathValues:
         if any(
             value.startswith(("/", "\\")) or "\\" in value or ":" in value or ".." in value.split("/")
             for value in values
