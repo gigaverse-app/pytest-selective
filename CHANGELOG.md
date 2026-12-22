@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/gigaverse-app/pytest-selective/compare/v1.12.0...v1.13.0) (2026-12-22)
+
+
+### Features
+
+* **sharding:** divide one slow test file between shards ([#196](https://github.com/gigaverse-app/pytest-selective/issues/196)) ([4711deb](https://github.com/gigaverse-app/pytest-selective/commit/4711deb1b89973dd165135697a9de14e96c3190b))
+
 ## [1.12.0](https://github.com/gigaverse-app/pytest-selective/compare/v1.11.2...v1.12.0) (2026-12-22)
 
 
