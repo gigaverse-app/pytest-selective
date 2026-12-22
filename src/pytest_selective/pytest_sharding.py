@@ -1,5 +1,6 @@
 """Plan path-based pytest shards from historical per-test durations."""
 
+import heapq
 import json
 import math
 from collections import defaultdict
@@ -198,16 +199,23 @@ def greedy_bin_pack(
     for path, pieces in file_parts.items():
         work += [(piece, path, FilePart(path, index, len(pieces))) for index, piece in enumerate(pieces, start=1)]
     shards = [ShardPlan(paths=[]) for _ in range(shard_count)]
+    lightest = [(0.0, index) for index in range(shard_count)]
     for unit, path, part in sorted(
         work, key=lambda item: (-item[0].duration, item[1], item[2].index if item[2] else 0)
     ):
-        free = shards if part is None else [s for s in shards if all(other.path != path for other in s.parts)]
-        shard = min(free, key=lambda candidate: candidate.duration)
+        # The lightest shard, the first of equals. A shard already holding a part of this file is passed over.
+        passed_over = []
+        while part is not None and any(other.path == path for other in shards[lightest[0][1]].parts):
+            passed_over.append(heapq.heappop(lightest))
+        _, index = heapq.heappop(lightest)
+        shard = shards[index]
         shard.paths.append(path)
         shard.duration += unit.duration
         shard.count += unit.count
         if part is not None:
             shard.parts.append(part)
+        for entry in [(shard.duration, index), *passed_over]:
+            heapq.heappush(lightest, entry)
     for shard in shards:
         shard.paths.sort()
         shard.parts.sort(key=lambda part: part.path)

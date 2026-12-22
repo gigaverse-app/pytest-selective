@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from pytest_selective.checkpoint import full_checkpoint_reason
-from pytest_selective.git_operations import pull_request_merge_base
+from pytest_selective.git_operations import tested_base
 from pytest_selective.impact_audit import DECLARATION_GUIDE, audit, load_records, summary
 from pytest_selective.impact_audit_declarations import (
     REASON_ADVICE,
@@ -501,13 +501,7 @@ def main(argv: list[str] | None = None) -> int:
     args.full = full_reason is not None
     args.base = args.base or ("HEAD" if args.working_tree else "HEAD^")
     if args.pr_head and not args.working_tree:
-        tested = pull_request_merge_base(args.repo, args.base, args.head, args.pr_head)
-        if tested != args.base:
-            print(
-                f"Selecting against the tested merge's base {tested}; the event's base {args.base} is behind it.",
-                file=sys.stderr,
-            )
-            args.base = tested
+        args.base = tested_base(args.repo, args.base, args.head, args.pr_head, "Selecting")
     if args.working_tree and args.command not in {
         "affected",
         "audit",

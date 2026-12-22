@@ -224,9 +224,10 @@ def _keep_parts(config: pytest.Config, items: list[pytest.Item]) -> None:
     if state is None:
         return
     cases: dict[str, list[pytest.Item]] = {path: [] for path in state.files}
+    # The collecting file, not the defining one, so an inherited test follows its subclass.
+    paths = {path: _rootdir_path(config, path) for path in {item.path for item in items}}
     for item in items:
-        # The collecting file, not the defining one, so an inherited test follows its subclass.
-        path = _rootdir_path(config, item.path)
+        path = paths[item.path]
         if path in cases:
             cases[path].append(item)
     removed: set[pytest.Item] = set()

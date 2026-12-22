@@ -209,6 +209,12 @@ with pytest's exit code 5.
 - pytest must load this plugin. With `-p no:selective`, or plugin autoload disabled, pytest
   rejects the argument instead of running the wrong cases.
 
+For a [pytest-quint-connect](https://github.com/gigaverse-app/pytest-quint-connect) contract,
+which does not run under pytest-xdist, parts are the way to spread one contract over several
+processes. Each part's receipt says `partial`, and `--quint-require-complete` fails a session
+that ran only part of a contract, so leave that flag off the parts and check completeness
+over all of them together.
+
 If any selected test module registers plugins, the planner keeps everything in one session as
 before, and divides nothing. The terminal summary and a JUnit suite property
 (`pytest-selective.part`) name the part, so a tool learning durations can tell it from the
