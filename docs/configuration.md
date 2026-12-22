@@ -119,6 +119,40 @@ narrower environment contract; these reader-specific rules are for additional
 inputs. Other non-Python files are not automatically global inputs. Plugins named by `-p NAME` in a pytest configuration's `addopts` are global modules automatically, and so are the project's own `pytest11` entry points (`[project.entry-points.pytest11]` or `[tool.poetry.plugins.pytest11]` in any tracked `pyproject.toml`) whose module is a tracked file. An entry point stays global unless every pytest configuration disables it, with `-p no:NAME` (`NAME` is the entry point's name) or `--disable-plugin-autoload` in `addopts`. Plugins passed only on the command line or in `PYTEST_ADDOPTS`, and `PYTEST_DISABLE_PLUGIN_AUTOLOAD`, are not visible to the planner. Use `global_modules` for those and other modules loaded by every test and
 `always_run` for explicit canary test paths. Retain full-suite checkpoints.
 
+### A project's own version
+
+A release commit changes `[project].version` and the project's own entry in `uv.lock`,
+and installs nothing different. When those are the only differences in a changed
+`pyproject.toml` or `uv.lock` (`[tool.poetry].version` counts too), the file does not
+select every test. It selects the tests that reach:
+
+- a file that declares the changed file as an input. A `conftest.py` declaration means
+  "the whole run uses this environment" and does not count by itself;
+- any Python file, `conftest.py` included, whose code names `pyproject.toml` or
+  `uv.lock` in a string. Comments and docstrings do not count.
+
+This is automatic for a project that `uv.lock` records as `virtual`. uv does not install
+such a project, so its version is visible only to code that reads these files. A project
+that may be installed (`editable`, or with no `uv.lock` entry) keeps selecting every
+test, because any installed package can read its version from package metadata without
+naming it. After checking that no test depends on that, opt in:
+
+```json
+{ "narrow_installed_version": true }
+```
+
+Tests that reach a use of `importlib.metadata`, `importlib_metadata`, `pkg_resources` or
+click's `version_option` are then selected as well.
+
+Any other difference keeps the ordinary behavior: a dependency, `requires-python`, tool
+settings, another package's entry, a changed source type, an unparseable, added or removed
+file, or a lock whose version for the project is not exactly the manifest's. (uv normalizes
+a prerelease such as `1.0.0-rc.1` to `1.0.0rc1`, so that bump still runs everything.)
+
+Two readers cannot be seen: Python that assembles the file name at run time, and a
+non-Python script that reads the file. Declare the input beside the test that uses them.
+Lanes planned by `plan-lanes` still treat the changed file as a global input.
+
 ## Explain and audit
 
 ```bash

@@ -36,6 +36,6 @@ selection with the model's.
 uv run --group quint pytest -c quint.ini . --quint-require-complete   # from this directory
 ```
 
-The [manifest](quint-connect.json) lists what the model leaves out: first-party pins,
+The [manifest](quint-connect.json) lists what the model leaves out: first-party pins, own-version bumps,
 name-scoped modules, deferred strings, Django URLconf policy and plugin-registering test
 modules have their own tests in `tests/`.

@@ -6,10 +6,15 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from pytest_selective.impact_first_party import (
+    LOCK_NAME,
+    MANIFEST_NAME,
+    OwnVersionMoves,
     first_party_pin_move,
     importers,
+    own_version_moves,
     package_change,
     refuse_pytest_plugin,
+    version_readers,
 )
 from pytest_selective.impact_graph import (
     DependencyDeclarationError,
@@ -19,6 +24,7 @@ from pytest_selective.impact_graph import (
     inventory,
     matches,
     reachable,
+    read_sources,
     reverse_edges,
     seed_nodes,
     union_edges,
@@ -58,6 +64,27 @@ def _content_readers(snapshots: tuple[Snapshot, Snapshot], inputs: set[str]) -> 
     }
 
 
+def _own_versions(
+    repo: Path, snapshots: tuple[Snapshot, Snapshot], changed: list[str], config: ImpactConfig
+) -> OwnVersionMoves:
+    """Own-version bumps in the changed manifests and locks, read only when one of them changed."""
+    before, after = snapshots
+    names = {MANIFEST_NAME, LOCK_NAME}
+    # A mode change is a difference of its own.
+    edited = {
+        path
+        for path in changed
+        if PurePosixPath(path).name in names and before.modes.get(path) == after.modes.get(path)
+    }
+    if not edited:
+        return OwnVersionMoves()
+    documents = [
+        read_sources(repo, tree.files, {path for path in tree.files if PurePosixPath(path).name in names})
+        for tree in snapshots
+    ]
+    return own_version_moves(*documents, edited, installed_reviewed=config.narrow_installed_version)
+
+
 def _narrow_first_party_pin(
     spec: FirstPartyPackage,
     repo: Path,
@@ -66,6 +93,7 @@ def _narrow_first_party_pin(
     dependency_cache: Path,
     dependency_token: str | None,
     pytest_config_files: tuple[str, ...] = (),
+    own_versions: OwnVersionMoves | None = None,
 ) -> NarrowedPin:
     """Prove the pin move, then return the consumer files it reaches and why."""
     before, after = snapshots
@@ -78,6 +106,7 @@ def _narrow_first_party_pin(
         after_lock=after_lock,
         before_manifest=_blob(repo, before, spec.manifest),
         after_manifest=_blob(repo, after, spec.manifest),
+        rebased=own_versions.rebased if own_versions else None,
     )
     refuse_pytest_plugin(spec, repo, after.files, pytest_config_files)
     change = package_change(spec, move, cache=cache, cache_dir=dependency_cache, token=dependency_token)
@@ -161,10 +190,14 @@ def affected(
     narrowed: set[str] = set()
     reached: set[str] = set()
     name_readers: set[str] = set()
+    # A project's own version, the edit a release commit makes, changes no installed dependency.
+    own_versions = _own_versions(repo, (before, after), changed, config)
+    narrowed |= own_versions.version_only
+    reasons.extend(own_versions.reasons)
     # Proven only by a declaration: with nothing declared the environment is unknown, not unchanged.
-    dependencies_unchanged = bool(config.first_party_packages)
+    dependencies_unchanged = bool(config.first_party_packages) and not own_versions.installed
     for spec in config.first_party_packages:
-        pinned = {spec.lock, spec.manifest} & set(changed)
+        pinned = ({spec.lock, spec.manifest} & set(changed)) - own_versions.version_only
         if not pinned:
             continue
         try:
@@ -176,16 +209,25 @@ def affected(
                 dependency_cache or repo / ".test-impact" / "dependencies",
                 dependency_token,
                 tuple(config.pytest_config_files),
+                own_versions,
             )
         except ValueError as error:
             reasons.append(f"{spec.name} pin not narrowed: {error}; {spec.lock} and {spec.manifest} stay global inputs")
             dependencies_unchanged = False
             continue
         narrowed |= pinned
-        reached |= set(pin.reached) | _content_readers((before, after), pinned)
+        reached |= set(pin.reached)
         reasons.append(pin.reason)
         dependencies_unchanged = dependencies_unchanged and pin.installed_unchanged
-    # Only proven first-party pin moves replace an input's global effect.
+    reached |= _content_readers((before, after), narrowed) if narrowed else set()
+    if bumped := narrowed & own_versions.rebased.keys():
+        python = {path for path in after.files if path.endswith(".py")}
+        reached |= version_readers(
+            read_sources(repo, after.files, python),
+            {PurePosixPath(path).name for path in bumped},
+            installed=own_versions.installed,
+        )
+    # Only proven first-party pin moves and own-version bumps replace an input's global effect.
     # Match original changes, never unchanged readers introduced by narrowing.
     global_paths = [path for path in changed if path not in narrowed and matches(path, config.global_inputs)]
     # A name-scoped module's importers depend only on the names they read. When a change only

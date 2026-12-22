@@ -186,6 +186,11 @@ class ImpactConfig(ImpactModel):
     #: Read at selection only, so excluded from the graph's cache signature.
     name_scoped_modules: list[NameScopedModule] = Field(default_factory=list)
     first_party_packages: list[FirstPartyPackage] = Field(default_factory=list)
+    #: Reviewed claim that no installed package reports this project's own installed version to a
+    #: test, so a bump selects only the files that read it. A project `uv.lock` records as `virtual`
+    #: is not installed and needs no claim. Read at selection only, so excluded from the graph's
+    #: cache signature.
+    narrow_installed_version: bool = False
     pytest_policy: dict[str, str] = Field(default_factory=dict)
     #: Repository-relative files passed through pytest -c; fingerprint their complete contents.
     pytest_config_files: list[str] = Field(default_factory=list)
@@ -334,13 +339,14 @@ class AuditReport(ImpactModel):
 class ImpactReport(GraphAnalysisReport):
     mode: Literal["full", "scoped", "none"]
     #: True when every declared first-party lock and manifest is unchanged, or differs only by pins
-    #: whose installed source is byte-identical. False whenever that is not proven, including when
-    #: nothing is declared. Lanes that treat a lock change as "everything changed" may skip on it.
+    #: whose installed source is byte-identical or by the version of a project that is not installed.
+    #: False whenever that is not proven, including when nothing is declared. Lanes that treat a lock change as "everything changed" may skip on it.
     dependencies_unchanged: bool = False
     base: str
     changed: list[str]
     #: The paths traversal started from: `changed`, with a narrowed first-party pin replaced by the
-    #: files its moved modules reach. Explanations attribute selection to these, not to `changed`.
+    #: files its moved modules reach, and an own-version bump by the files that read the version.
+    #: Explanations attribute selection to these, not to `changed`.
     seeds: list[str] = Field(default_factory=list)
     selected: list[str]
     reasons: list[str]

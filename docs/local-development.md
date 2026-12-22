@@ -113,7 +113,8 @@ retries those complete roots once. Other process-start failures remain errors.
 configuration files: uv/Poetry/PDM/Pipenv/Pixi/PEP 751 locks, requirements and
 constraints files, packaging files, and pytest configuration. A matching change
 selects every test even without an import edge. A proven first-party pin change
-can still narrow its declared lock/manifest inputs.
+can still narrow its declared lock/manifest inputs, and so can a bump of the
+project's [own version](configuration.md#a-projects-own-version).
 
 Consumers with an explicitly reviewed narrower contract can replace
 `global_inputs`, including with `[]`. Keep non-import runtime inputs declared.
