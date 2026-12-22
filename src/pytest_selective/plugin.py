@@ -1,7 +1,7 @@
 """Opt-in pytest integration over the same planner used by the CLI and CI."""
 
 import os
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -274,8 +274,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     report = session.config.stash.get(xml_key, None)
     if state is not None and report is not None:
         # Whoever learns a file's duration from this report must not take the part for the whole.
-        for part in state.files.values():
-            report.add_global_property(PART_PROPERTY, str(part))
+        # Named from the rootdir, as pytest names the report's cases.
+        for path, part in state.files.items():
+            report.add_global_property(PART_PROPERTY, str(replace(part, path=Path(path).as_posix())))
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:

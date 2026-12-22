@@ -3,12 +3,14 @@
 # gv:test-dependency: src/pytest_selective/plugin.py
 
 import itertools
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 from pytest_selective.file_parts import PART_PROPERTY, FilePart, digest, partition
+from pytest_selective.impact_cli import main
 from pytest_selective.impact_models import ImpactConfig
 from pytest_selective.pytest_sharding import plan_shard_count, plan_shards, write_shard_files
 from tests.testing.pytest_session import run_pytest
@@ -275,6 +277,39 @@ def test_the_junit_report_names_its_part(repo: Path, workers: list[str]) -> None
 
     assert f'<property name="{PART_PROPERTY}" value="{SLOW}=1/2"' in (repo / "part.xml").read_text(encoding="utf-8")
     assert PART_PROPERTY not in (repo / "whole.xml").read_text(encoding="utf-8")
+
+
+def test_the_junit_report_names_its_part_as_it_names_the_cases(repo: Path) -> None:
+    # Pytest names cases from its root directory, which can be above the directory it runs in.
+    result = run_pytest(
+        repo / "tests",
+        "test_slow.py",
+        "--selective-part=test_slow.py=1/2",
+        "--junitxml=part.xml",
+        "-ojunit_family=xunit1",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = (repo / "tests/part.xml").read_text(encoding="utf-8")
+    assert f'<property name="{PART_PROPERTY}" value="{SLOW}=1/2"' in report
+    assert {file.replace("\\", "/") for file in re.findall(r'file="([^"]+)"', report)} == {SLOW}
+
+
+@pytest.mark.parametrize("split_files", [{}, {SLOW: 2}])
+def test_a_derived_config_names_split_files_only_when_used(tmp_path: Path, split_files: dict[str, int]) -> None:
+    # A released action rejects a field it does not know, so an unused one must not reach it.
+    graph = {"test_roots": ["tests"], **({"split_files": split_files} if split_files else {})}
+    lanes, output = tmp_path / "lanes.json", tmp_path / "impact.json"
+    lanes.write_text(
+        json.dumps({"graph": graph, "global_inputs": [], "lanes": {"unit": {"roots": ["tests"]}}}), encoding="utf-8"
+    )
+
+    assert main(["file-config", "--lanes", str(lanes), "--output", str(output)]) == 0
+
+    derived = json.loads(output.read_text(encoding="utf-8"))
+    assert derived.pop("split_files", {}) == split_files
+    assert ("split_files" in json.loads(output.read_text(encoding="utf-8"))) == bool(split_files)
+    assert derived.keys() == ImpactConfig.model_fields.keys() - {"split_files"}
 
 
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]])

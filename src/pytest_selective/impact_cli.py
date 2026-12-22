@@ -418,7 +418,10 @@ def main(argv: list[str] | None = None) -> int:
         config_parser.add_argument("--output", type=Path, required=True)
         config_args = config_parser.parse_args(argv[1:])
         lanes = LaneConfig.model_validate_json(config_args.lanes.read_text(encoding="utf-8"))
-        config_args.output.write_text(lanes.file_config().model_dump_json(), encoding="utf-8")
+        derived = lanes.file_config()
+        # An action older than this package rejects a field it does not know, so leave an unused one out.
+        unused = set() if derived.split_files else {"split_files"}
+        config_args.output.write_text(derived.model_dump_json(exclude=unused), encoding="utf-8")
         return 0
     if argv[:1] == ["run"]:
         from pytest_selective.local import main as run_local

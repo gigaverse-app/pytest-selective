@@ -218,7 +218,7 @@ over all of them together.
 If any selected test module registers plugins, the planner keeps everything in one session as
 before, and divides nothing. The terminal summary and a JUnit suite property
 (`pytest-selective.part`) name the part, so a tool learning durations can tell it from the
-whole file. Upgrade every tool that reads the configuration before adding `split_files`: an
+whole file. The property gives the file's path from pytest's root directory, as its cases do. Upgrade every tool that reads the configuration before adding `split_files`: an
 older release rejects the unknown key.
 
 ## Explain and audit
