@@ -191,6 +191,12 @@ subprocess.run([sys.executable, "-m", "pytest", *paths, *extra])
 A shard that ignores its `.args` file runs the whole file: the work repeats, and nothing is
 lost.
 
+**Split only when each part's setup is small.** Every part repeats the file's collection, its
+imports and its module, class and session fixtures. Two parts of a file with setup `S` and cases `C`
+take `S + C/2` each at best, and `2S + C` of machine time together. When `S` is most of the file, the
+slowest shard barely improves and the total grows, so share or shorten the setup instead. The planner
+cannot warn you: it sees case durations, which do not show how much of a file is repeated setup.
+
 **How no case is lost.** The plan names a part and never the cases in it. Each session
 collects the whole file, applies `-k`, `-m` and other filters, sorts the remaining case IDs
 and keeps every Nth one. A new, renamed or unmeasured case is therefore in exactly one part,

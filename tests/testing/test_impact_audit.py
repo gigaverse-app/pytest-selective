@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -230,7 +231,8 @@ def test_records_from_every_process_are_unioned(audited_run: AuditedRun, tmp_pat
     for test in ["tests/test_module_level.py", "tests/test_helper.py"]:
         assert run_audited_pytest(audited_run.repo, records, test).returncode == 0
     run = AuditedRun(repo=audited_run.repo, records=records)
-    snapshot = GraphCache(tmp_path / "cache.sqlite3").snapshot(run.repo, "HEAD", repo_config())
+    with closing(GraphCache(tmp_path / "cache.sqlite3")) as cache:
+        snapshot = cache.snapshot(run.repo, "HEAD", repo_config())
     report = audit(snapshot, load_records(records), repo_config())
     assert report.records == 2
     assert report.undeclared == [UNDECLARED[1], UNDECLARED[2]]
