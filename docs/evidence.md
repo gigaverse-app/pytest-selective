@@ -35,6 +35,7 @@ Python versions retain coverage, including interpreter-specific execution paths.
 | Narrowing of a project's own version bump | [Own-version tests](../tests/testing/test_impact_own_version.py) |
 | Name-level narrowing with conservative escape paths | [Name-scope tests](../tests/testing/test_impact_name_scope.py) |
 | Duration-aware shard plans | [Sharding tests](../tests/testing/test_pytest_sharding.py) |
+| Files divided between shards, in real pytest sessions | [Split-file tests](../tests/testing/test_split_files.py) |
 | Public install and command workflow | [Tutorial](../scripts/tutorial.py), [distribution smoke checks](../scripts/smoke_distribution.py) |
 
 Consult the current [CI run](https://github.com/gigaverse-app/pytest-selective/actions/workflows/ci.yml)

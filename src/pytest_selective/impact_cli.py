@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from pytest_selective.checkpoint import full_checkpoint_reason
-from pytest_selective.git_operations import pull_request_merge_base
+from pytest_selective.git_operations import tested_base
 from pytest_selective.impact_audit import DECLARATION_GUIDE, audit, load_records, summary
 from pytest_selective.impact_audit_declarations import (
     REASON_ADVICE,
@@ -418,7 +418,10 @@ def main(argv: list[str] | None = None) -> int:
         config_parser.add_argument("--output", type=Path, required=True)
         config_args = config_parser.parse_args(argv[1:])
         lanes = LaneConfig.model_validate_json(config_args.lanes.read_text(encoding="utf-8"))
-        config_args.output.write_text(lanes.file_config().model_dump_json(), encoding="utf-8")
+        derived = lanes.file_config()
+        # An action older than this package rejects a field it does not know, so leave an unused one out.
+        unused = set() if derived.split_files else {"split_files"}
+        config_args.output.write_text(derived.model_dump_json(exclude=unused), encoding="utf-8")
         return 0
     if argv[:1] == ["run"]:
         from pytest_selective.local import main as run_local
@@ -501,13 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     args.full = full_reason is not None
     args.base = args.base or ("HEAD" if args.working_tree else "HEAD^")
     if args.pr_head and not args.working_tree:
-        tested = pull_request_merge_base(args.repo, args.base, args.head, args.pr_head)
-        if tested != args.base:
-            print(
-                f"Selecting against the tested merge's base {tested}; the event's base {args.base} is behind it.",
-                file=sys.stderr,
-            )
-            args.base = tested
+        args.base = tested_base(args.repo, args.base, args.head, args.pr_head, "Selecting")
     if args.working_tree and args.command not in {
         "affected",
         "audit",
@@ -578,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
                     _measured_durations(args.durations),
                     max_shards=args.max_shards,
                     shard_seconds=args.shard_seconds,
+                    split_files=config.split_files,
                 )
                 with args.github_output.open("a", encoding="utf-8") as output:
                     output.write(f"base={base}\n")

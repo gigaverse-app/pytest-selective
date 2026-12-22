@@ -2697,24 +2697,29 @@ def test_undescribable_alternate_base_keeps_the_proven_selection(
     assert result.selected == ["tests/right/test_two.py"]
 
 
+@pytest.mark.parametrize(("split_files", "shards"), [({}, 2), ({"tests/*/test_*.py": 3}, 4)])
 def test_cli_sizes_shards_from_measured_duration_not_file_count(
-    repo: Path, config: ImpactConfig, tmp_path: Path
+    repo: Path, config: ImpactConfig, tmp_path: Path, split_files: dict[str, int], shards: int
 ) -> None:
     """
     INVARIANT: the published shard_count follows the selected work.
 
     Two selected files are one shard by file count. When the manifest says they
     hold five minutes of work, the default gate must plan more than one shard
-    rather than run a scoped selection for as long as a complete suite.
+    rather than run a scoped selection for as long as a complete suite. A file the
+    configuration lets the planner divide is no longer the smallest unit.
     """
     head = commit(repo)
     config_path = tmp_path / "config.json"
-    config_path.write_text(config.model_dump_json())
+    config_path.write_text(config.model_copy(update={"split_files": split_files}).model_dump_json())
     extra = tmp_path / "changed.txt"
     extra.write_text("tests/left/test_one.py\ntests/right/test_two.py")
     durations = tmp_path / "durations.json"
     durations.write_text(
-        json.dumps({"tests/left/test_one.py::test_value": 150.0, "tests/right/test_two.py::test_other": 150.0})
+        json.dumps(
+            {f"tests/left/test_one.py::test_value[{case}]": 100.0 for case in range(3)}
+            | {"tests/right/test_two.py::test_other": 150.0}
+        )
     )
     output = tmp_path / "github-output"
 
@@ -2740,7 +2745,7 @@ def test_cli_sizes_shards_from_measured_duration_not_file_count(
         )
         == 0
     )
-    assert "shard_count=2" in output.read_text()
+    assert f"shard_count={shards}\n" in output.read_text()
 
 
 def test_cli_shard_sizing_survives_a_missing_duration_manifest(

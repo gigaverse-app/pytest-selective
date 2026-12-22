@@ -13,6 +13,7 @@ import pytest
 from pytest_selective.impact_graph import git, inventory, policy_fingerprints
 from pytest_selective.impact_models import ImpactConfig
 from tests.testing.git_repo import commit, init, write
+from tests.testing.pytest_session import run_pytest as run
 
 
 @pytest.fixture
@@ -33,18 +34,6 @@ def configure(repo: Path) -> None:
     policy = ImpactConfig(test_roots=["tests"], pytest_policy=policy_fingerprints(repo, inventory(repo, "HEAD")))
     write(repo, "selection.json", policy.model_dump_json())
     commit(repo)
-
-
-def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    # Autoload is deliberate: this must exercise distribution entry-point discovery.
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"PYTEST_DISABLE_PLUGIN_AUTOLOAD", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
-    }
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", *args], cwd=repo, env=env, capture_output=True, text=True, timeout=60
-    )
 
 
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]])

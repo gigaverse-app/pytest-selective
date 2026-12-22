@@ -153,6 +153,74 @@ Two readers cannot be seen: Python that assembles the file name at run time, and
 non-Python script that reads the file. Declare the input beside the test that uses them.
 Lanes planned by `plan-lanes` still treat the changed file as a global input.
 
+## Split a slow test file between shards
+
+The shard planner assigns whole files, so one file with a slow parametrized test sets the
+time of the slowest shard. Name such files, with the most parts each may have:
+
+```json
+{
+  "split_files": {
+    "tests/contracts/test_checkout.py": 4,
+    "tests/slow/**": 2
+  }
+}
+```
+
+An exact path wins over a glob, so `1` keeps one file whole; among matching globs the
+smallest number wins. Pass the mapping to the planner: `plan_shards(..., exact_files=True,
+split_files=config.split_files)`. A file is divided only when that lowers the predicted
+slowest shard, with as few parts as that takes. `affected --github-output` reads the same
+setting when it sizes `shard_count`, and counts only shards the parts will fill.
+
+`group-N.txt` still lists plain paths. A shard that runs part of a file also gets
+`group-N.args`, with one pytest argument per line:
+
+```text
+--selective-part=tests/contracts/test_checkout.py=2/4
+```
+
+Pass those arguments beside the paths:
+
+```python
+arguments = Path(f"splits/group-{index}.args")
+extra = arguments.read_text().splitlines() if arguments.exists() else []
+subprocess.run([sys.executable, "-m", "pytest", *paths, *extra])
+```
+
+A shard that ignores its `.args` file runs the whole file: the work repeats, and nothing is
+lost.
+
+**How no case is lost.** The plan names a part and never the cases in it. Each session
+collects the whole file, applies `-k`, `-m` and other filters, sorts the remaining case IDs
+and keeps every Nth one. A new, renamed or unmeasured case is therefore in exactly one part,
+and collection order does not matter. Durations only decide how many parts to plan. A part
+left with no case succeeds, while a filter that matches nothing in the whole file still ends
+with pytest's exit code 5.
+
+**Requirements for a file you list:**
+
+- Cases must not depend on the order within the file, or on state another case left.
+- Module, class and session fixtures run once per part, so their cost repeats.
+- Every shard must run the same revision with the same filters, and case IDs must be the same
+  in every process. An ID built from a random value or from an unordered set of objects without
+  useful IDs breaks this. `--lf` and `--stepwise` choose cases from one machine's history, so
+  they are refused.
+- pytest must load this plugin. With `-p no:selective`, or plugin autoload disabled, pytest
+  rejects the argument instead of running the wrong cases.
+
+For a [pytest-quint-connect](https://github.com/gigaverse-app/pytest-quint-connect) contract,
+which does not run under pytest-xdist, parts are the way to spread one contract over several
+processes. Each part's receipt says `partial`, and `--quint-require-complete` fails a session
+that ran only part of a contract, so leave that flag off the parts and check completeness
+over all of them together.
+
+If any selected test module registers plugins, the planner keeps everything in one session as
+before, and divides nothing. The terminal summary and a JUnit suite property
+(`pytest-selective.part`) name the part, so a tool learning durations can tell it from the
+whole file. The property gives the file's path from pytest's root directory, as its cases do. Upgrade every tool that reads the configuration before adding `split_files`: an
+older release rejects the unknown key.
+
 ## Explain and audit
 
 ```bash

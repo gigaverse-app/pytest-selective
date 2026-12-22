@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 # Hook location variables outrank `git -C`, including in linked worktrees.
@@ -105,3 +106,14 @@ def pull_request_merge_base(repo: Path, base: str, head: str, pr_head: str) -> s
     except subprocess.CalledProcessError:
         return base
     return parents[0]
+
+
+def tested_base(repo: Path, base: str, head: str, pr_head: str, action: str) -> str:
+    """`pull_request_merge_base`, saying on stderr when it replaces the event's base."""
+    tested = pull_request_merge_base(repo, base, head, pr_head)
+    if tested != base:
+        print(
+            f"{action} against the tested merge's base {tested}; the event's base {base} is behind it.",
+            file=sys.stderr,
+        )
+    return tested

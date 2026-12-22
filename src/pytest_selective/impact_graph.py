@@ -723,6 +723,7 @@ class GraphCache:
                     "name_scoped_modules",
                     "global_inputs",
                     "narrow_installed_version",
+                    "split_files",
                 }
             ).encode()
         ).hexdigest()

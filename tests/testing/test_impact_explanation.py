@@ -774,12 +774,15 @@ def test_no_budget_or_no_trustworthy_explanation_never_fails_the_plan(
     assert ("Startup-floor budget not checked" in result.stdout) is (budget is not None)
 
 
-def test_the_floor_budget_does_not_change_the_cached_graph(repo: Path, config: ImpactConfig, cache: GraphCache) -> None:
+@pytest.mark.parametrize("unrelated", [{"floor_budget": 7}, {"split_files": {"tests/test_slow.py": 2}}])
+def test_settings_outside_the_graph_do_not_change_the_cached_graph(
+    repo: Path, config: ImpactConfig, cache: GraphCache, unrelated: dict[str, object]
+) -> None:
     head = commit(repo)
     cache.snapshot(repo, head, config)
     hits = cache.snapshot_hits
 
-    cache.snapshot(repo, head, config.model_copy(update={"floor_budget": 7}))
+    cache.snapshot(repo, head, config.model_copy(update=unrelated))
 
     assert cache.snapshot_hits == hits + 1
 
