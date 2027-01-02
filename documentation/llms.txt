@@ -26,6 +26,7 @@ To set pytest-selective up in a repository with a coding agent, give the agent t
 ## Optional
 
 - [Adoption tutorial and checklist](https://pytest-selective.readthedocs.io/en/latest/docs/tutorials/adoption-checklist/): every capability stage, by hand
+- [Case studies](https://pytest-selective.readthedocs.io/en/latest/docs/case-studies/): measured affected-test selection, whole-lane routing, and `selective-deps` results across open-source and production repositories
 - [Docs-only CI routing savings](https://pytest-selective.readthedocs.io/en/latest/docs/benchmarks/2026-10-22-routing/): one measured full/selected pair and its method
 - [Compare with pytest-impacted](https://pytest-selective.readthedocs.io/en/latest/docs/comparison-pytest-impacted/)
 - [Source code](https://github.com/gigaverse-app/pytest-selective)

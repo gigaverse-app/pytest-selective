@@ -42,9 +42,18 @@ Suppose you change how `round_discount()` rounds a price. A checkout test calls 
 
 ## How much time could you save?
 
-Change a MongoDB test and keep the database checks that matter. In pytest-obligation, that edit passed CI in **54 seconds instead of 5m22s**, using **93 runner-seconds instead of 1,602**. [Explore the measured examples](https://pytest-selective.readthedocs.io/en/latest/ecosystem/).
+Change a MongoDB test and keep the database checks that matter. In `pytest-obligation`, that edit passed CI in **54 seconds instead of 5m 22s**, using **93 runner-seconds instead of 1,602** (**-94.2%** runner time).
 
-[Declare runtime dependencies](declarations/README.md) · [Add caching, evidence reuse and balanced shards with CI-esta](https://ci-esta.readthedocs.io/en/latest/) · [Contribute](CONTRIBUTING.md) · [License](LICENSE)
+| Repository & scenario | Full run | Selected / routed | Reduction |
+| --- | ---: | ---: | ---: |
+| `pytest-obligation` · MongoDB test edit | `5m 22s` (`1,602s` runner) | **`54s`** (`93s` runner) | **-83.2%** wall · **-94.2%** runner |
+| `pytest-selective` · docs-only PR (same-head pair) | `3m 31s` (`627s` runner) | **`26s`** (`48s` runner) | **-87.7%** wall · **-92.3%** runner |
+| `Due` · library test edit (main CI) | `6m 03s` (`747s` runner) | **`3m 24s`** (`388s` runner) | **-43.8%** wall · **-48.1%** runner |
+| Full-stack monorepo (TS + Python + Docker, anonymized) | `4m 0s` app PR (`5m 3s` full PR) | **`1m 15s`** app PR · **`2m 27s`** full PR · **`36s`** `main` | **-68.8%** app PR · **-51.5%** full PR |
+
+[Read all case studies](https://pytest-selective.readthedocs.io/en/latest/docs/case-studies/) · [Explore the toolkit ecosystem](https://pytest-selective.readthedocs.io/en/latest/ecosystem/)
+
+[Declare runtime dependencies (`selective-deps`)](declarations/README.md) · [Add caching, evidence reuse and balanced shards with CI-esta](https://ci-esta.readthedocs.io/en/latest/) · [Contribute](CONTRIBUTING.md) · [License](LICENSE)
 
 ## Go deeper
 
