@@ -208,6 +208,7 @@ jobs:
         shell: bash
         env:
           FAILURES_FILE: ${{ steps.previous-failures.outputs.failures-file }}
+          JUNIT_OUTPUT: ${{ runner.temp }}/junit-previous-failures.xml
           # Keep temporary Git repositories beside the checkout on the work disk.
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
@@ -238,7 +239,7 @@ jobs:
                   "-p",
                   "no:selective",
                   "-q",
-                  "--junitxml=junit-previous-failures.xml",
+                  f"--junitxml={os.environ['JUNIT_OUTPUT']}",
                   "--",
                   *files,
               ]
@@ -259,11 +260,15 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
       - name: Upload JUnit test results
-        if: ${{ always() && hashFiles('junit-*.xml') != '' }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           name: pytest-results-${{ matrix.python }}-${{ matrix.os }}
-          path: junit-*.xml
+          path: |
+            ${{ runner.temp }}/junit-previous-failures.xml
+            junit-results.xml
+          if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
       - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
         if: ${{ hashFiles('junit-results.xml') != '' }}

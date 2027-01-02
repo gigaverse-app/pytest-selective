@@ -108,6 +108,7 @@ def test_every_non_reusable_workflow_job_declares_timeout_minutes():
         for name, job in jobs.items():
             # Reusable workflow caller jobs cannot declare timeout-minutes.
             if "uses" in job:
+                assert "timeout-minutes" not in job, (path.name, name)
                 continue
             checked.append((path.name, name))
             timeout = job.get("timeout-minutes")

@@ -118,7 +118,8 @@ def test_tests_job_measures_linux_cpu_and_reruns_previous_failures_first():
     resolve_id = resolve["id"]
     rerun = next(step for step in steps if f"steps.{resolve_id}.outputs.has-failures == 'true'" in str(step.get("if")))
     assert rerun.get("shell") == "bash"
-    assert "--junitxml=junit-previous-failures.xml" in rerun["run"]
+    assert rerun["env"]["JUNIT_OUTPUT"] == "${{ runner.temp }}/junit-previous-failures.xml"
+    assert "--junitxml={os.environ['JUNIT_OUTPUT']}" in rerun["run"]
     execute = next(step for step in steps if "pytest-selective execute-plan" in step.get("run", ""))
     assert "--junitxml=junit-results.xml" in execute["run"]
     assert steps.index(resolve) < steps.index(rerun) < steps.index(execute)
@@ -126,11 +127,17 @@ def test_tests_job_measures_linux_cpu_and_reruns_previous_failures_first():
         step
         for step in steps
         if str(step.get("uses", "")).startswith("actions/upload-artifact@")
-        and step.get("with", {}).get("path") == "junit-*.xml"
+        and step.get("with", {}).get("name") == "pytest-results-${{ matrix.python }}-${{ matrix.os }}"
     )
     assert "always()" in str(upload.get("if", ""))
-    assert upload["with"]["name"] == "pytest-results-${{ matrix.python }}-${{ matrix.os }}"
+    upload_paths = {line.strip() for line in str(upload["with"]["path"]).splitlines() if line.strip()}
+    assert upload_paths == {"${{ runner.temp }}/junit-previous-failures.xml", "junit-results.xml"}
+    assert upload["with"]["if-no-files-found"] == "ignore"
+    assert upload["with"]["overwrite"] is True
     assert steps.index(execute) < steps.index(upload)
+    learn = next(step for step in steps if step.get("uses") == "gigaverse-app/ci-esta/actions/learn-test-timings@v1")
+    assert learn["with"]["junit-pattern"] == "junit-results.xml"
+    assert "hashFiles('junit-results.xml')" in str(learn.get("if", ""))
 
 
 def test_distributions_follow_the_package_lane_and_smoke_follows_runtime_selection():
