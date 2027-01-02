@@ -12,6 +12,7 @@ import fnmatch
 import functools
 import hashlib
 import io
+import itertools
 import json
 import posixpath
 import re
@@ -55,14 +56,16 @@ from pytest_selective.impact_models import (
     ImportSpec,
     ParsedSource,
     PathStep,
+    RegistrationSource,
     Snapshot,
     contents_node,
     file_of,
+    registration_node,
 )
 from pytest_selective.parse_batch import parse_records
-from pytest_selective.pytest_plugins import declared_plugins
+from pytest_selective.pytest_plugins import declared_plugins, registration_code
 
-VERSION = "29"
+VERSION = "30"
 OPAQUE_CALLS = {
     "__import__",
     "import_module",
@@ -412,7 +415,9 @@ def declared_edges(repo: Path, tree: str, files: dict[str, str]) -> dict[str, se
 
 def add_sidecar_edges(repo: Path, tree: str, files: dict[str, str], snapshot: Snapshot) -> None:
     for reader, dependencies in declared_edges(repo, tree, files).items():
-        snapshot.edges[reader] = sorted(set(snapshot.edges.get(reader, [])) | dependencies)
+        nodes = [reader, registration_node(reader)] if reader in snapshot.registrations else [reader]
+        for node in nodes:
+            snapshot.edges[node] = sorted(set(snapshot.edges.get(node, [])) | dependencies)
 
 
 def declared_inputs(comment: DependencyComment, files: dict[str, str], location: str) -> set[str]:
@@ -432,6 +437,19 @@ def parse_source(source: bytes) -> ParsedSource:
         return ParsedSource(
             imports=[], strings=[], opaque=[f"cannot parse: {error}"], pytest_plugin=False, dependencies=dependencies
         )
+    plugins = declared_plugins(tree) if b"pytest_plugins" in source else []
+    parsed = _source_facts(tree, dependencies, plugins)
+    if plugins:
+        code = registration_code(tree, source)
+        parsed.registration = RegistrationSource(
+            digest=hashlib.sha256(ast.dump(code).encode("utf-8", "surrogatepass")).hexdigest(),
+            source=_source_facts(code, dependencies, plugins),
+        )
+    return parsed
+
+
+def _source_facts(tree: ast.Module, dependencies: list[DependencyComment], plugins: list[str] | None) -> ParsedSource:
+    """Every dependency fact ``tree`` states, before any name is resolved."""
     # Reuse one breadth-first traversal for every fact extracted from this blob.
     # Large expression subtrees used to be walked repeatedly for assignments,
     # imports, function names and call/string dependencies.
@@ -549,7 +567,7 @@ def parse_source(source: bytes) -> ParsedSource:
             else:
                 opaque.add(f"{name} at line {node.lineno}")
     return ParsedSource(
-        registered_plugins=declared_plugins(tree) if b"pytest_plugins" in source else [],
+        registered_plugins=plugins,
         django_urlconf=str(registration.value) if isinstance(registration, ast.Constant) else None,
         imports=imports,
         strings=sorted(strings),
@@ -1043,13 +1061,15 @@ def resolve_graph(
     held: dict[str, set[str]] = {}
     for route in deferred:
         held.setdefault(route.file, set()).update(route.strings)
-    for path in python_files:
-        source = parsed[files[path]]
+
+    def source_dependencies(path: str, source: ParsedSource) -> tuple[set[str], list[str]]:
+        """Files one source reaches by itself, and the candidate modules it names that no file provides."""
+        found: set[str] = set()
         for comment in source.dependencies:
-            edges[path].update(declared_inputs(comment, files, f"{tree}:{path}"))
+            found.update(declared_inputs(comment, files, f"{tree}:{path}"))
         # A file read by literal path is a content read: its bytes, never its imports.
         for literal in source.read_paths:
-            edges[path].update(contents_node(target) for target in literal_read_targets(path, literal, files))
+            found.update(contents_node(target) for target in literal_read_targets(path, literal, files))
         # A deferred name is not an edge of the file that only stores it; its consumers get it below.
         candidates = set(module_strings(path, source, files)) - held.get(path, set())
         if source.django_urlconf and (config.django_urlconf is None or path != config.django_urlconf.settings_file):
@@ -1057,13 +1077,30 @@ def resolve_graph(
         for package in index.packages.get(path, {""}):
             candidates.update(source_candidates(source, package))
             candidates.update(star_import_candidates(source, package, index, parsed, files))
-        edges[path].update(index.initializers.get(path, ()))
+        found.update(index.initializers.get(path, ()))
         missing: list[str] = []
         for candidate in sorted(candidates):
-            resolved = index.resolve(candidate) | prepended.resolve(candidate)
-            edges[path].update(resolved)
+            found.update(index.resolve(candidate) | prepended.resolve(candidate))
             if candidate not in index.modules and candidate not in prepended.modules:
                 missing.append(candidate)
+        return found, missing
+
+    # What loading each plugin-declaring test module depends on. A dependency that configuration
+    # attaches to the module could be one of these, so `attach` adds it to both.
+    registering: dict[str, set[str]] = {}
+    for test in tests:
+        if registration := parsed[files[test]].registration:
+            registering[test] = source_dependencies(test, registration.source)[0]
+
+    def attach(reader: str, dependencies: set[str]) -> None:
+        edges[reader].update(dependencies)
+        if reader in registering:
+            registering[reader].update(dependencies)
+
+    for path in python_files:
+        source = parsed[files[path]]
+        found, missing = source_dependencies(path, source)
+        edges[path].update(found)
         if missing:
             unresolved[path] = missing
         if source.opaque:
@@ -1080,9 +1117,7 @@ def resolve_graph(
         inputs = {path for path in files if matches(path, rule.inputs)}
         for reader in python_files:
             if matches(reader, rule.readers):
-                edges[reader].update(
-                    inputs - {reader} if rule.kind == "import" else {contents_node(path) for path in inputs}
-                )
+                attach(reader, inputs - {reader} if rule.kind == "import" else {contents_node(path) for path in inputs})
                 # A reviewed declaration specifies all inputs of opaque reads.
                 if rule.reviewed_readers.get(reader) == files[reader] and not any(
                     reason.startswith("cannot parse:") for reason in opaque.get(reader, [])
@@ -1100,12 +1135,12 @@ def resolve_graph(
         # check. Explicit imports/declarations above remain untouched.
         for pattern in policy.http_tests + policy.startup_tests:
             for test in match_inputs(pattern, set(tests), f"{tree}:django_urlconf"):
-                edges[test].update(index.resolve(module))
+                attach(test, index.resolve(module))
 
     for route in deferred:
         targets = set().union(*(index.resolve(name) for name in route.strings))
         for consumer in route.consumers:
-            edges[consumer].update(targets - {consumer})
+            attach(consumer, targets - {consumer})
 
     conftests = {path for path in python_files if PurePosixPath(path).name == "conftest.py"}
     globals_set = plugins | global_module_files(index, config)
@@ -1115,7 +1150,9 @@ def resolve_graph(
         globals_set |= index.resolve(name)
     # Registration affects the whole session, including when a test module
     # loads the plugin. Follow nested declarations and retain the owner so
-    # removing/changing its registration also invalidates every test.
+    # removing/changing its registration also invalidates every test. A test
+    # module loaded only as a test shares its registration and not its tests.
+    registrars: set[str] = set()
     pending = list(conftests | set(tests) | globals_set)
     visited: set[str] = set()
     while pending:
@@ -1127,10 +1164,13 @@ def resolve_graph(
         if declared is None:
             raise ValueError(f"{owner}: cannot statically resolve pytest_plugins; run the full suite")
         if declared:
-            globals_set.add(owner)
+            if owner in registering and owner not in globals_set:
+                registrars.add(owner)
+            else:
+                globals_set.add(owner)
             for name in declared:
                 targets = index.resolve(name)
-                edges[owner].update(targets - {owner})
+                attach(owner, targets - {owner})
                 if name not in index.modules:
                     unresolved[owner] = sorted(set(unresolved.get(owner, [])) | {name})
                 pending.extend(targets)
@@ -1139,9 +1179,20 @@ def resolve_graph(
         edges[test].update(globals_set - {test})
         for conftest, parent in conftest_parents.items():
             if within(test, parent):
-                edges[test].add(conftest)
+                # An ancestor conftest can also keep a registrar from being collected.
+                attach(test, {conftest})
+    for owner in registrars:
+        edges[registration_node(owner)] = registering[owner]
+        for test in tests:
+            if test != owner:
+                edges[test].add(registration_node(owner))
     return Snapshot(
-        plugin_tests=sorted(globals_set & set(tests)),
+        plugin_tests=sorted((globals_set & set(tests)) | registrars),
+        registrations={
+            owner: registration.digest
+            for owner in registrars
+            if (registration := parsed[files[owner]].registration) is not None
+        },
         tree=tree,
         files=files,
         edges={path: sorted(deps) for path, deps in edges.items() if deps},
@@ -1169,13 +1220,24 @@ def union_edges(*snapshots: Snapshot) -> dict[str, list[str]]:
     """
     Every tree's dependency edges, for traversal.
 
-    Removed imports, deleted files and renamed modules must keep their former dependents.
+    Removed imports, deleted files and renamed modules must keep their former dependents. A test module
+    whose plugin registration differs between the trees reaches every test through this union: what it
+    registers, or whether it registers at all, may have changed. Selecting from one tree's own edges
+    would miss that.
     """
     edges: dict[str, set[str]] = {}
     for snapshot in snapshots:
         for path, deps in snapshot.edges.items():
             edges.setdefault(path, set()).update(deps)
+    for owner in changed_registrations(*snapshots):
+        edges.setdefault(registration_node(owner), set()).add(owner)
     return {path: sorted(deps) for path, deps in edges.items()}
+
+
+def changed_registrations(*snapshots: Snapshot) -> set[str]:
+    """Plugin-declaring test modules that do not register the same way in every tree."""
+    owners = {owner for snapshot in snapshots for owner in snapshot.registrations}
+    return {owner for owner in owners if len({snapshot.registrations.get(owner) for snapshot in snapshots}) > 1}
 
 
 def seed_nodes(paths: list[str]) -> set[str]:
@@ -1229,7 +1291,14 @@ def shortest_path(edges: dict[str, list[str]], starts: list[str], goals: set[str
 
 
 def explanation(snapshot: Snapshot, test: str, source: str) -> list[str]:
-    return [file_of(node) for node in shortest_path(snapshot.edges, [test], seed_nodes([source]))]
+    # One tree cannot say which part of `source` a change edits, so its registration counts too.
+    goals = seed_nodes([source]) | {registration_node(source)}
+    return files_on_path(shortest_path(snapshot.edges, [test], goals))
+
+
+def files_on_path(nodes: list[str]) -> list[str]:
+    """The files a path of graph nodes visits; a module and its registration are one file."""
+    return [path for path, _ in itertools.groupby(map(file_of, nodes))]
 
 
 class EdgeEvidence:
@@ -1291,13 +1360,13 @@ class EdgeEvidence:
         elif reader in self.tests and PurePosixPath(dependency).name == "conftest.py":
             # An ancestor supplies fixtures to its descendants; any other conftest is a global plugin.
             kind = "conftest" if within(reader, str(PurePosixPath(dependency).parent)) else "startup"
-        elif reader in self.tests and dependency in self.globals:
+        elif reader in self.tests and (dependency in self.globals or dependency in self.snapshot.registrations):
             kind = "startup"
         return PathStep(path=reader, kind=kind)
 
     def path(self, nodes: list[str]) -> list[PathStep]:
         """Each step of a reader-first path, and the file it ends at."""
-        files = [file_of(node) for node in nodes]
+        files = files_on_path(nodes)
         return [self.step(reader, dependency) for reader, dependency in zip(files, files[1:])] + (
             [PathStep(path=files[-1])] if files else []
         )

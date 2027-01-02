@@ -14,6 +14,7 @@ from pathlib import Path
 from pytest_selective.impact_declarations import match_inputs
 from pytest_selective.impact_graph import matches, reachable
 from pytest_selective.impact_models import (
+    REGISTRATION_PREFIX,
     AuditExemption,
     AuditRecord,
     AuditReport,
@@ -67,8 +68,11 @@ def audit(snapshot: Snapshot, records: list[AuditRecord], config: ImpactConfig) 
     undeclared: list[UndeclaredRead] = []
     exempted = 0
     for test, paths in sorted(reads.items()):
-        # `@contents:` nodes are the non-transitive edges of content declarations.
-        closure = {file_of(node) for node in reachable(snapshot.edges, {test})}
+        # `@contents:` nodes are the non-transitive edges of content declarations. A plugin module's
+        # registration is not a read of its file: editing its tests would not select this one.
+        closure = {
+            file_of(node) for node in reachable(snapshot.edges, {test}) if not node.startswith(REGISTRATION_PREFIX)
+        }
         for path in sorted(paths - closure):
             if test in always or any(test in readers and path in inputs for readers, inputs in exempt):
                 exempted += 1

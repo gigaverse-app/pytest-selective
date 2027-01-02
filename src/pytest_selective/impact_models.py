@@ -22,7 +22,7 @@ from selective_deps import (
     contents_node as contents_node,
 )
 from selective_deps import (
-    file_of as file_of,
+    file_of as _dependency_file,
 )
 
 from pytest_selective.input_policy import DEFAULT_GLOBAL_INPUTS
@@ -32,6 +32,25 @@ from pytest_selective.test_inventory import TEST_FILE_PATTERNS
 SECTION_ONLY_PYTEST_CONFIG = frozenset({"tox.ini", "setup.cfg"})
 #: The fingerprint releases up to 1.1.1 recorded for such a file without a pytest section.
 EMPTY_SECTIONS_FINGERPRINT = hashlib.sha256(json.dumps({}).encode()).hexdigest()
+
+
+#: The node for what a test module runs while it loads, when it declares ``pytest_plugins``.
+REGISTRATION_PREFIX = "@registration:"
+
+
+def registration_node(path: str) -> str:
+    """
+    A test module as the owner of a session's plugins, rather than as a test.
+
+    Every test depends on this node, and through it on whatever importing the module runs: a plugin it
+    registers is missing when that fails. The module's test bodies are behind its own path instead.
+    """
+    return REGISTRATION_PREFIX + path
+
+
+def file_of(node: str) -> str:
+    """The repository-relative path a graph node stands for."""
+    return _dependency_file(node.removeprefix(REGISTRATION_PREFIX))
 
 
 PathValues = TypeVar("PathValues", list[str], dict[str, int])
@@ -281,6 +300,16 @@ class ParsedSource(ImpactModel):
     exports: list[str] = Field(default_factory=list)
     #: String literals inside a file-reading call (``open``, ``read_text``, ``read_bytes``), receiver included.
     read_paths: list[str] = Field(default_factory=list)
+    #: Set when the module declares ``pytest_plugins``: what runs while it loads and registers them.
+    registration: "RegistrationSource | None" = None
+
+
+class RegistrationSource(ImpactModel):
+    """The code of a plugin-declaring module that runs while it loads (`registration_code`)."""
+
+    #: Identifies that code: two versions with equal digests register alike, given equal dependencies.
+    digest: str
+    source: ParsedSource
 
 
 class DeferredAssignments(ImpactModel):
@@ -304,6 +333,9 @@ class Snapshot(ImpactModel):
     #: As `GitTree.modes`: a mode can change with no change of blob.
     modes: dict[str, str] = Field(default_factory=dict)
     edges: dict[str, list[str]]
+    #: Test modules that declare ``pytest_plugins``, with the digest of what registers them. Every other
+    #: test depends on `registration_node` of each, not on the module; `union_edges` compares the digests.
+    registrations: dict[str, str] = Field(default_factory=dict)
     tests: list[str]
     opaque: dict[str, list[str]]
     unresolved: dict[str, list[str]]

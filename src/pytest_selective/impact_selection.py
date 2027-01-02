@@ -29,7 +29,15 @@ from pytest_selective.impact_graph import (
     seed_nodes,
     union_edges,
 )
-from pytest_selective.impact_models import FirstPartyPackage, ImpactConfig, ImpactModel, ImpactReport, Snapshot
+from pytest_selective.impact_models import (
+    FirstPartyPackage,
+    ImpactConfig,
+    ImpactModel,
+    ImpactReport,
+    Snapshot,
+    file_of,
+    registration_node,
+)
 from pytest_selective.impact_name_scope import NotNarrowed, narrow_name_scoped_change
 
 
@@ -57,7 +65,7 @@ def _content_readers(snapshots: tuple[Snapshot, Snapshot], inputs: set[str]) -> 
     """
     markers = seed_nodes(sorted(inputs))
     return {
-        path
+        file_of(path)
         for snapshot in snapshots
         for path, deps in snapshot.edges.items()
         if PurePosixPath(path).name != "conftest.py" and markers & set(deps)
@@ -254,7 +262,11 @@ def affected(
         # contents are unaffected: it seeds its importers, not its content readers. Without this, a
         # narrowed change could select tests the module's ordinary dependents never reach.
         unchanged_readers = name_readers - set(changed)
-        impacted = reachable(reverse, seed_nodes(sorted(set(relevant) - unchanged_readers)) | unchanged_readers)
+        # Comparing the two versions of a plugin-declaring test module shows whether its registration
+        # changed. A file reached without such an edit says nothing, so its registration counts as changed.
+        unproven = {registration_node(path) for path in reached | name_readers | set(extra_files or ())}
+        seeds = seed_nodes(sorted(set(relevant) - unchanged_readers)) | unchanged_readers | unproven
+        impacted = reachable(reverse, seeds)
         # Only changed inputs seed selection. Helpers use ordinary import edges;
         # the graph already includes pytest's implicit ancestor-conftest edges.
         # Non-import inputs must be declared rather than making every unknown

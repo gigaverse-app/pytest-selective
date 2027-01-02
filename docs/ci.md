@@ -122,6 +122,17 @@ that module and the shared shard planner keeps the selected tests together in
 one process. CI-esta uses this planner too. This preserves fixture and hook
 registration without executing the registering test multiple times.
 
+Every test depends on what a registering test module runs while it loads, because an
+import error or a module-level skip there leaves the plugin out of the session. That
+covers its module-level code, the functions and modules that code uses, the files it
+reads or declares, its ancestor conftests and the plugins themselves. No other test
+depends on a test or fixture body that loading the module does not run, so editing one
+selects that module and the other registering modules, not the suite. The whole file
+stays a dependency of every test when the planner cannot prove which bodies run: when
+loading the module reads a namespace (`globals()`, `vars()`, `sys.modules`, `__name__`),
+when the source does not compile without a warning, or when the module is also loaded as
+a plugin.
+
 ## Consume JSON in another runner
 
 Run `pytest-selective affected ... --output selection.json` and inspect its exit

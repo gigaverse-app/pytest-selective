@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from pytest_selective.impact_graph import (
     EdgeEvidence,
+    changed_registrations,
     reachable,
     reverse_edges,
     seed_nodes,
@@ -21,6 +22,7 @@ from pytest_selective.impact_graph import (
     within,
 )
 from pytest_selective.impact_models import (
+    REGISTRATION_PREFIX,
     BlastRadiusChange,
     ChangedFileReach,
     EdgeKind,
@@ -34,6 +36,7 @@ from pytest_selective.impact_models import (
     SelectionRoute,
     Snapshot,
     file_of,
+    registration_node,
 )
 
 #: A Python file is in the startup floor when at least this share of test files depend on it.
@@ -125,6 +128,9 @@ def dependent_tests(snapshot: Snapshot) -> dict[str, int]:
                     masks[owner[target]] |= masks[position]
     reach: dict[str, int] = {}
     for node, position in owner.items():
+        # Depending on what a plugin module registers is not depending on the tests in it.
+        if node.startswith(REGISTRATION_PREFIX):
+            continue
         reach[file_of(node)] = reach.get(file_of(node), 0) | masks[position]
     return reach
 
@@ -209,7 +215,7 @@ def _funnels(
         while node != root:
             counts[node] = counts.get(node, 0) + 1
             node = idom[node]
-    excluded = seed_nodes(seeds) | set(tests)
+    excluded = seed_nodes(seeds) | {registration_node(seed) for seed in seeds} | set(tests)
     threshold = max(FUNNEL_MIN_TESTS, FUNNEL_MIN_SHARE * len(reached))
     funnels = {node for node, count in counts.items() if count >= threshold and node not in excluded}
 
@@ -435,6 +441,12 @@ def explain(
     an earlier push already validated, which would make a graph change vanish after that push.
     """
     graph_before = graph_before or before
+    # Selection compared the two trees; give the head graph the edges that comparison added.
+    if registered := changed_registrations(before, after) & after.files.keys():
+        linked = {
+            registration_node(owner): [*after.edges.get(registration_node(owner), ()), owner] for owner in registered
+        }
+        after = after.model_copy(update={"edges": {**after.edges, **linked}})
     reach_after, reach_before = dependent_tests(after), dependent_tests(graph_before)
     floor_after, floor_before = startup_floor(after, reach_after), startup_floor(graph_before, reach_before)
     floor_seeds = sorted(set(report.seeds) & floor_after)
