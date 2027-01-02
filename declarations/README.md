@@ -64,3 +64,19 @@ Malformed YAML, duplicate keys, aliases, missing owners, unmatched patterns and
 an incomplete declaration inventory raise `DependencyDeclarationError`. Report
 that error rather than treating a partial graph as proof to skip work. Declaration
 parsing does not discover undeclared runtime reads or prove test completion.
+
+## Used in production across Python, Bun, and Rust
+
+One manifest format eliminates hand-maintained CI path lists and blob-hash
+registries across languages:
+
+- **Python (`pytest-selective`):** Co-located `.gv-dependencies.yaml` manifests
+  distinguish `kind: content` (source-text and workflow audits) from `kind: import`
+  (subprocess/dynamic readers), supporting **87.7%–94.5%** elapsed reductions on
+  unaffected PRs without silent skips.
+- **TypeScript / Bun & Rust / Cargo (`ci-esta`):** `ci-esta bun-declarations --strict`
+  and `ci-esta cargo-declarations --strict` consume the exact same `selective-deps`
+  parser, replacing hash-pinned `reviewedReaders` files that broke on every edit.
+
+See [measured case studies across open-source and production repositories](https://pytest-selective.readthedocs.io/en/latest/docs/case-studies/#2-why-selective-deps-replaces-hand-maintained-path-lists-and-hash-registries)
+and the [multi-language adoption guide](https://ci-esta.readthedocs.io/en/latest/docs/dependency-declarations/).
