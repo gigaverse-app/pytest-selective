@@ -122,17 +122,39 @@ that module and the shared shard planner keeps the selected tests together in
 one process. CI-esta uses this planner too. This preserves fixture and hook
 registration without executing the registering test multiple times.
 
-Every test depends on what a registering test module runs while it loads, because an
-import error or a module-level skip there leaves the plugin out of the session. That
-covers its module-level code, the functions and modules that code uses, the files it
-reads or declares, its ancestor conftests and the plugins themselves. No other test
-depends on a test or fixture body that loading the module does not run, so editing one
-selects that module and the other registering modules, not the suite. The whole file
-stays a dependency of every test when the planner cannot prove which bodies run: when
-loading the module reads a namespace (`globals()`, `vars()`, `sys.modules`, `__name__`),
-lists a directory, could be opening its own source (`__file__`, its own file name) or
-rebinds `pytest` or its attributes, when the source does not compile without a warning,
-or when the module is also loaded as a plugin.
+Every test depends on a test module that registers plugins: an import error or a
+module-level skip there leaves the plugin out of the session. An edit to one therefore
+selects every test, with one exception. Editing, adding or removing a top-level `test_*`
+function selects only the registering modules when nothing else in the file, or in the
+session's hooks, could run or read that function:
+
+- Every other statement in the module is a docstring, a plain import above the first
+  definition, a literal assignment, `pytest_plugins`, a `pytest.mark` or `pytest.param`
+  value, a function decorated only with those or `pytest.fixture`, or a class with no
+  bases and only such statements inside. Anything else keeps the whole file: any other
+  call, decorator or attribute, `if`, `with`, `try`, a base class, a star import, or a
+  module-level `__getattr__` or `pytest_*` hook.
+- No other code in the file mentions the test's name.
+- No session-wide file (a conftest, a registered plugin, or a first-party module they
+  reach) defines, imports or names a pytest hook other than `pytest_addoption`,
+  `pytest_configure` and `pytest_unconfigure`, or uses `.session`. Collection hooks and
+  session fixtures can read any collected function, down to its docstring.
+
+Fixtures, setup and teardown functions, helpers and classes always count as shared, so
+editing one selects every test. Write annotations under
+`from __future__ import annotations`; without it only bare names and `pytest` types pass.
+
+What this does not see, for these modules as for any other test module:
+
+- A test body that changes shared state, such as an environment variable or a value in
+  another module, can break a later test that is no longer selected. So can a fixture
+  that inspects the test it runs for and stores what it found.
+- The compile check uses the planner's Python. Syntax that only the Python running the
+  tests rejects stops the module loading, and other files' tests then fail without being
+  selected. The edited module is selected, and fails.
+- A module that scans or computes file paths must declare what it reads. An imported
+  helper or a fixture that globs the test directory is one.
+- Third-party plugins are not inspected.
 
 ## Consume JSON in another runner
 

@@ -43,7 +43,8 @@ def registration_node(path: str) -> str:
     A test module as the owner of a session's plugins, rather than as a test.
 
     Every test depends on this node, and through it on whatever importing the module runs: a plugin it
-    registers is missing when that fails. The module's test bodies are behind its own path instead.
+    registers is missing when that fails. The module's test bodies are behind its own path instead. Only
+    a module whose loading provably runs none of them has this node.
     """
     return REGISTRATION_PREFIX + path
 
@@ -300,18 +301,18 @@ class ParsedSource(ImpactModel):
     exports: list[str] = Field(default_factory=list)
     #: String literals inside a file-reading call (``open``, ``read_text``, ``read_bytes``), receiver included.
     read_paths: list[str] = Field(default_factory=list)
-    #: Set when the module declares ``pytest_plugins``: what runs while it loads and registers them.
+    #: Set when the module declares ``pytest_plugins`` and its test bodies provably cannot affect them.
     registration: "RegistrationSource | None" = None
+    #: A hook or fixture here could read the test functions pytest collected (`observes_tests`).
+    observes_tests: bool = False
 
 
 class RegistrationSource(ImpactModel):
-    """The code of a plugin-declaring module that runs while it loads (`registration_code`)."""
+    """A plugin-declaring module without the test bodies that cannot affect its plugins (`registration_code`)."""
 
     #: Identifies that code: two versions with equal digests register alike, given equal dependencies.
     digest: str
     source: ParsedSource
-    #: Endings of ``/<path>`` its strings spell; one that fits this module may be a read of its own source.
-    python_files: list[str] = Field(default_factory=list)
 
 
 class DeferredAssignments(ImpactModel):
@@ -335,8 +336,9 @@ class Snapshot(ImpactModel):
     #: As `GitTree.modes`: a mode can change with no change of blob.
     modes: dict[str, str] = Field(default_factory=dict)
     edges: dict[str, list[str]]
-    #: Test modules that declare ``pytest_plugins``, with the digest of what registers them. Every other
-    #: test depends on `registration_node` of each, not on the module; `union_edges` compares the digests.
+    #: Test modules that declare ``pytest_plugins`` and are safe to narrow, with the digest of what registers
+    #: them. Every other test depends on `registration_node` of each, not on the module; `union_edges`
+    #: compares the digests. Every test depends on the whole file of any other module that declares plugins.
     registrations: dict[str, str] = Field(default_factory=dict)
     tests: list[str]
     opaque: dict[str, list[str]]

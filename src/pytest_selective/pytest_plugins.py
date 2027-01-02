@@ -7,7 +7,7 @@ declarations stay unknown: dropping them could silently exclude affected tests.
 import ast
 import re
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from pytest_selective.ast_imports import parse_ast
 
@@ -110,61 +110,94 @@ def declared_plugins(tree: ast.Module) -> list[str] | None:
     return sorted(result)
 
 
-#: Ways code that runs while a module loads can reach one of its functions without naming it.
-_NAMESPACE_ACCESS = frozenset(
-    """
-    __builtins__ __dict__ __import__ __loader__ __name__ __spec__ _current_frames _getframe currentframe dir eval
-    exec exec_module f_globals f_locals get_objects get_referrers getmembers getmodule globals import_module
-    load_module locals modules reload resolve_name run_module run_path stack vars walk_stack
-    """.split()
-)
-#: Ways it can read the module's own source, where every function body shows.
-_SOURCE_ACCESS = frozenset(
-    """
-    __file__ findsource getfile getline getlines getsource getsourcefile getsourcelines glob iglob iterdir listdir
-    rglob scandir walk
-    """.split()
-)
+#: Names pytest gives a meaning to. Only the declaration itself may bind one in a module that is narrowed.
+_SPECIAL = ("__", "pytest_")
+#: Hooks that run before collection or after the last test, so no test function can change what they do.
+_BLIND_HOOKS = frozenset({"pytest_addoption", "pytest_configure", "pytest_plugins", "pytest_unconfigure"})
 
 
-def _inert_decorator(decorator: ast.expr) -> bool:
-    """``pytest.fixture`` and ``pytest.mark.*`` record the function they decorate and never call it."""
-    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+def _pytest_name(node: ast.expr) -> str:
+    """``mark.skip`` for ``pytest.mark.skip``, and nothing for an expression that is not such a name."""
     parts: list[str] = []
-    while isinstance(target, ast.Attribute):
-        parts.insert(0, target.attr)
-        target = target.value
-    return isinstance(target, ast.Name) and target.id == "pytest" and (parts == ["fixture"] or parts[:1] == ["mark"])
+    while isinstance(node, ast.Attribute):
+        parts.insert(0, node.attr)
+        node = node.value
+    return ".".join(parts) if isinstance(node, ast.Name) and node.id == "pytest" else ""
 
 
-def _binds_only_pytest(tree: ast.Module) -> bool:
-    """Whether the name ``pytest`` can only be the package here, so `_inert_decorator` may trust it."""
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for alias in node.names:
-                if alias.name == "*" or (
-                    (alias.asname or alias.name) == "pytest"
-                    and not (isinstance(node, ast.Import) and alias.name == "pytest")
-                ):
-                    return False
-        elif isinstance(node, (ast.Name, ast.Attribute)) and not isinstance(node.ctx, ast.Load):
-            # Replacing `pytest.fixture` changes what decorating does as much as rebinding `pytest`.
-            while isinstance(node, ast.Attribute):
-                node = node.value
-            if isinstance(node, ast.Name) and node.id == "pytest":
-                return False
-        elif not isinstance(node, ast.alias) and "pytest" in (getattr(node, "name", None), getattr(node, "rest", None)):
-            # A definition, an exception handler or a match pattern binds the name without an ast.Name.
-            return False
-    return True
+def _inert(node: ast.expr) -> bool:
+    """Whether evaluating ``node`` runs nothing but pytest's own recording of marks, parameters and fixtures."""
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(map(_inert, node.elts))
+    if isinstance(node, ast.Dict):
+        return all(key is not None and _inert(key) for key in node.keys) and all(map(_inert, node.values))
+    if isinstance(node, ast.UnaryOp):
+        return isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant)
+    if isinstance(node, ast.Call):
+        return _records(node.func) and all(map(_inert, [*node.args, *(keyword.value for keyword in node.keywords)]))
+    return isinstance(node, ast.Constant) or _records(node)
+
+
+def _records(node: ast.expr) -> bool:
+    name = _pytest_name(node)
+    return name in {"fixture", "param"} or bool(re.fullmatch(r"mark\.\w+", name))
+
+
+def _inert_annotation(node: ast.expr | None) -> bool:
+    """A bare name, a constant or a pytest type. Subscripts and ``|`` call methods of whatever they apply to."""
+    return node is None or isinstance(node, (ast.Name, ast.Constant)) or bool(_pytest_name(node))
+
+
+def _plain(name: str) -> bool:
+    return name != "pytest" and not name.startswith(_SPECIAL)
+
+
+def _inert_statement(node: ast.stmt, lazy_annotations: bool, after_definition: bool) -> bool:
+    """
+    Whether executing ``node`` while the module loads is known to run none of the module's own functions.
+
+    This is an allow-list. A call, a base class, a decorator, an attribute or any syntax not named here may
+    run code that finds a function through its globals, `sys.modules` or the source file.
+    """
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        # An imported module can look at its importer, so nothing may be defined there yet.
+        return not after_definition and all(
+            (isinstance(node, ast.Import) and not alias.asname and alias.name.split(".")[0] == "pytest")
+            or (alias.name != "*" and _plain(alias.asname or alias.name))
+            for alias in node.names
+        )
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        return (
+            all(isinstance(name, ast.Name) and (_plain(name.id) or name.id == "pytest_plugins") for name in targets)
+            and (node.value is None or _inert(node.value))
+            and (isinstance(node, ast.Assign) or lazy_annotations or _inert_annotation(node.annotation))
+        )
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return (
+            _plain(node.name)
+            and not getattr(node, "type_params", None)
+            and all(map(_inert, node.decorator_list))
+            and all(map(_inert, [*node.args.defaults, *filter(None, node.args.kw_defaults)]))
+            and (lazy_annotations or all(map(_inert_annotation, _annotations(node))))
+        )
+    if isinstance(node, ast.ClassDef):
+        return (
+            _plain(node.name)
+            and not (node.bases or node.keywords or getattr(node, "type_params", None))
+            and all(map(_inert, node.decorator_list))
+            and all(_inert_statement(child, lazy_annotations, True) for child in node.body)
+        )
+    return isinstance(node, ast.Pass) or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))
 
 
 def _compiles_silently(source: bytes) -> bool:
     """
-    Whether importing ``source`` gets past the compiler, warnings included.
+    Whether this Python gets ``source`` past the compiler, warnings included.
 
     ``ast.parse`` accepts a misplaced ``nonlocal``, and a body alone can raise a ``SyntaxWarning`` that
     ``filterwarnings = error`` turns into a failed import. Either one stops the module registering anything.
+    Syntax that only the Python running the tests rejects is not seen here.
     """
     try:
         with warnings.catch_warnings():
@@ -175,103 +208,91 @@ def _compiles_silently(source: bytes) -> bool:
     return True
 
 
-def _text(value: str | bytes) -> str:
-    return value if isinstance(value, str) else value.decode("latin-1")
+def _words(nodes: Iterable[ast.AST]) -> set[str]:
+    """Every identifier in ``nodes``, and every word of their strings."""
+    return {
+        word
+        for node in nodes
+        for _, value in ast.iter_fields(node)
+        if isinstance(value, (str, bytes))
+        for word in re.findall(r"\w+", value if isinstance(value, str) else value.decode("latin-1"))
+    }
 
 
-def _reaches_bodies(names: set[str]) -> bool:
-    """Whether code spelling ``names`` can find a function, or its source, without naming the function."""
-    return bool(names & (_NAMESPACE_ACCESS | _SOURCE_ACCESS))
-
-
-def _mentioned(tree: ast.Module) -> tuple[set[str], set[str]]:
+def registration_code(tree: ast.Module, source: bytes) -> ast.Module | None:
     """
-    Names the code could look up, and every word in it.
+    A plugin-declaring test module without the test bodies that cannot affect what it registers.
 
-    An identifier or a string can name an attribute, so ``"sys.modules"`` counts as both of its names. A
-    string with spaces is prose or source text, which needs ``exec`` to run; its words only count as words.
-    """
-    names: set[str] = set()
-    words: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            names.add(node.id)
-        elif isinstance(node, ast.Attribute):
-            names.add(node.attr)
-        elif isinstance(node, ast.alias):
-            names.update(node.name.split("."))
-        elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
-            text = _text(node.value)
-            found = re.findall(r"\w+", text)
-            words.update(found)
-            if not re.search(r"\s", text):
-                names.update(found)
-    return names, names | words
+    pytest registers ``pytest_plugins`` once the module has loaded, so every other test depends on all that
+    runs while it loads. When each statement is one `_inert_statement` allows, that is known to run no
+    function of the module, and the bodies of its top-level ``test_*`` functions are left out. Fixtures,
+    setup functions, helpers and classes stay whole: pytest runs or reads some of them for the session.
 
-
-def registration_code(tree: ast.Module, source: bytes) -> ast.Module:
-    """
-    The part of a module that decides whether importing it registers its ``pytest_plugins``.
-
-    pytest registers them once the module has loaded, so a test that uses such a plugin depends on
-    everything that runs while it loads: a failure there, or a module-level skip, leaves the plugin out.
-    It does not depend on the body of a function nothing calls during that time. Only such bodies are
-    removed here, from top-level functions that loading the module neither names nor can look up, and
-    whose decorators only record them. Everything else, class bodies included, stays.
-
-    Returns ``tree`` itself when that cannot be proven.
+    Returns None when any statement is outside that list, or when the kept code names a test.
     """
     if not _compiles_silently(source):
-        return tree
-    trusted = _binds_only_pytest(tree)
-    bodies = {
-        index: node
-        for index, node in enumerate(tree.body)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and not node.name.startswith(("__", "pytest_"))
-        and (not node.decorator_list or (trusted and all(map(_inert_decorator, node.decorator_list))))
-    }
+        return None
     lazy_annotations = any(
         isinstance(node, ast.ImportFrom)
         and node.module == "__future__"
         and any(alias.name == "annotations" for alias in node.names)
         for node in tree.body
     )
-    while True:
-        statements: list[ast.stmt] = []
-        for index, node in enumerate(tree.body):
-            if index not in bodies:
-                statements.append(node)
-            elif header := _header(bodies[index], lazy_annotations):
+    after_definition = False
+    statements: list[ast.stmt] = []
+    tests: set[str] = set()
+    kept: list[ast.AST] = []
+    for node in tree.body:
+        if not _inert_statement(node, lazy_annotations, after_definition):
+            return None
+        after_definition |= isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+            and not any("fixture" in _words(ast.walk(decorator)) for decorator in node.decorator_list)
+        ):
+            tests.add(node.name)
+            if header := _header(node, lazy_annotations):
                 statements.append(header)
-        view = ast.Module(body=statements, type_ignores=[])
-        names, words = _mentioned(view)
-        if _reaches_bodies(names):
-            return tree
-        called = {index for index, node in bodies.items() if node.name in words}
-        if not called:
-            return view
-        # A function that runs while the module loads can call others, so look again with its body in.
-        for index in called:
-            del bodies[index]
+                kept.extend(child for child in ast.walk(header) if child is not header)
+        else:
+            statements.append(node)
+            kept.extend(ast.walk(node))
+    return None if tests & _words(kept) else ast.Module(body=statements, type_ignores=[])
 
 
-def python_file_names(code: ast.Module) -> list[str]:
+def observes_tests(tree: ast.Module, plugins: list[str]) -> bool:
     """
-    Every caseless ``.py`` name the code's strings spell, as an ending of ``/<path>``.
+    Whether a session-wide file holding this code may look at the session's test functions.
 
-    ``/a.py`` is a whole name, because a separator comes before it in the string. ``a.py`` may be the end
-    of a longer one that the code builds, as in ``"test_" + "a.py"``. A module that could be building its
-    own name may read its own source, and its bodies with it.
+    A hook that runs during or after collection can read any collected function: its docstring, its marks,
+    its code. So can a fixture, through ``request.session``. Any name that could be such a hook counts,
+    wherever it is defined, imported, passed or spelled as a string, other than a name in ``plugins``.
     """
-    return sorted(
-        {
-            ("/" if separator else "") + name
-            for node in ast.walk(code)
-            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
-            for separator, name in re.findall(r"([/\\]?)([\w.-]*py)\b", _text(node.value).casefold())
-        }
-    )
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if node.attr == "session":
+                return True
+            if isinstance(node.ctx, ast.Store):
+                names.add(node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.ImportFrom):
+            names.update(alias.asname or alias.name for alias in node.names)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.keyword) and node.arg:
+            names.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value not in plugins:
+            names.update([] if re.search(r"\s", node.value) else [node.value])
+    return any(name.startswith("pytest_") for name in names - _BLIND_HOOKS)
+
+
+def _annotations(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr | None]:
+    arguments = node.args
+    every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
+    return [node.returns, *(argument.annotation for argument in every if argument is not None)]
 
 
 def _header(node: ast.FunctionDef | ast.AsyncFunctionDef, lazy_annotations: bool) -> ast.stmt | None:
@@ -282,16 +303,7 @@ def _header(node: ast.FunctionDef | ast.AsyncFunctionDef, lazy_annotations: bool
     ``annotations`` future import.
     """
     arguments = node.args
-    annotated = bool(node.returns) or any(
-        argument is not None and argument.annotation is not None
-        for argument in (
-            *arguments.posonlyargs,
-            *arguments.args,
-            *arguments.kwonlyargs,
-            arguments.vararg,
-            arguments.kwarg,
-        )
-    )
+    annotated = any(_annotations(node))
     if (
         not node.decorator_list
         and not arguments.defaults

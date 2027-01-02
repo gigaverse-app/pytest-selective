@@ -63,9 +63,9 @@ from pytest_selective.impact_models import (
     registration_node,
 )
 from pytest_selective.parse_batch import parse_records
-from pytest_selective.pytest_plugins import declared_plugins, python_file_names, registration_code
+from pytest_selective.pytest_plugins import declared_plugins, observes_tests, registration_code
 
-VERSION = "30"
+VERSION = "31"
 OPAQUE_CALLS = {
     "__import__",
     "import_module",
@@ -439,12 +439,12 @@ def parse_source(source: bytes) -> ParsedSource:
         )
     plugins = declared_plugins(tree) if b"pytest_plugins" in source else []
     parsed = _source_facts(tree, dependencies, plugins)
-    if plugins:
-        code = registration_code(tree, source)
+    if b"pytest_" in source or b"session" in source:
+        parsed.observes_tests = observes_tests(tree, plugins or [])
+    if plugins and (code := registration_code(tree, source)):
         parsed.registration = RegistrationSource(
             digest=hashlib.sha256(ast.dump(code).encode("utf-8", "surrogatepass")).hexdigest(),
             source=_source_facts(code, dependencies, plugins),
-            python_files=python_file_names(code),
         )
     return parsed
 
@@ -1086,15 +1086,12 @@ def resolve_graph(
                 missing.append(candidate)
         return found, missing
 
-    # What loading each plugin-declaring test module depends on. A dependency that configuration
+    # What loading each narrowed plugin-declaring test module depends on. A dependency that configuration
     # attaches to the module could be one of these, so `attach` adds it to both.
     registering: dict[str, set[str]] = {}
     for test in tests:
         if registration := parsed[files[test]].registration:
             registering[test] = source_dependencies(test, registration.source)[0]
-            if f"/{test}".casefold().endswith(tuple(registration.python_files)):
-                # It may read its own source while it loads, where every body shows.
-                registering[test].add(test)
 
     def attach(reader: str, dependencies: set[str]) -> None:
         edges[reader].update(dependencies)
@@ -1157,6 +1154,7 @@ def resolve_graph(
     # removing/changing its registration also invalidates every test. A test
     # module loaded only as a test shares its registration and not its tests.
     registrars: set[str] = set()
+    registered: set[str] = set()
     pending = list(conftests | set(tests) | globals_set)
     visited: set[str] = set()
     while pending:
@@ -1175,9 +1173,16 @@ def resolve_graph(
             for name in declared:
                 targets = index.resolve(name)
                 attach(owner, targets - {owner})
+                registered |= targets
                 if name not in index.modules:
                     unresolved[owner] = sorted(set(unresolved.get(owner, [])) | {name})
                 pending.extend(targets)
+    # A hook in any session-wide file can hand one test what it read from another's function, so
+    # its presence makes every registering module global again, whole.
+    session_wide = reachable(edges, conftests | globals_set | registered)
+    if registrars and any(parsed[files[path]].observes_tests for path in session_wide & python_files):
+        globals_set |= registrars
+        registrars = set()
     conftest_parents = {path: str(PurePosixPath(path).parent) for path in conftests}
     for test in tests:
         edges[test].update(globals_set - {test})

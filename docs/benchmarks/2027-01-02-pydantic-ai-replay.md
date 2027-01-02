@@ -1,7 +1,7 @@
 # Replaying 50 `pydantic-ai` commits, 2027-01-02
 
 Why a library whose `conftest.py` imports its barrels selects every test so often, and how much of that can be
-narrowed without ever skipping a failing test. These are planner selections, not CI times: no `pydantic-ai` test ran.
+narrowed safely. The answer for this repository is none of it. These are planner selections, not CI times: no `pydantic-ai` test ran.
 
 ## Method
 
@@ -24,7 +24,7 @@ To attribute a full selection, the head graph was rebuilt with one kind of edge 
 | A global input changed (workflow, selector configuration) | 2 | No, by declaration |
 | The root `conftest.py` changed | 1 | No |
 | The manifest declaring a session-wide conftest's inputs changed | 1 | Not attempted |
-| **A test module that declares `pytest_plugins` changed** | **1** | **Yes: only what runs while it loads is shared** |
+| A test module that declares `pytest_plugins` changed | 1 | Not here: session hooks can read its tests, see below |
 
 `TYPE_CHECKING` imports account for none of them: removing every such edge leaves all 30 selections full.
 
@@ -32,16 +32,33 @@ To attribute a full selection, the head graph was rebuilt with one kind of edge 
 
 | | Before | After |
 | --- | ---: | ---: |
-| Commits selecting every test | 30 | 29 |
-| Commits selecting fewer | 20 (40%) | 21 (42%) |
-| Test files selected, summed over 50 commits | 43,664 | 42,225 (-3.3%) |
-| `9132b3450`, one test body in `tests/test_cost_guards.py` | 1,450 | 11 |
+| Commits selecting every test | 30 | 30 |
+| Commits selecting fewer | 20 (40%) | 20 (40%) |
+| Test files selected, summed over 50 commits | 43,664 | 43,664 |
+| `9132b3450`, one test body in `tests/test_cost_guards.py` | 1,450 | 1,450 |
 | `models/groq.py` edited | 1,451 | 1,451 |
-| A test added to a plugin-declaring test module | 1,451 for all 11 modules | 11 for 6 modules, 1,451 for 5 |
+| A test added to a plugin-declaring test module | 1,451 for all 11 modules | 1,451 for all 11 modules |
 
-No commit selected a test it did not select before. The five modules that stay global do something while loading that
-could reach a test body: call `vars()`, read `sys.modules`, use `importlib.import_module`, list a directory, or hold a
-string that could complete their own file name (`py`).
+Every commit selects exactly the files it selected before.
+
+## Why the `pytest_plugins` rule narrows nothing here
+
+pytest-selective can select only the registering modules when a `test_*` body in one of them changes
+([the conditions](../ci.md#parser-resources-and-plugin-registration)). Two of those conditions fail in this repository,
+and either is enough:
+
+- **Session hooks can read the tests.** `tests/conftest.py` defines `pytest_collection_modifyitems` and a fixture that
+  reads `request.session.items`. This alone keeps all 11 modules whole.
+- **10 of the 11 modules run more than the allow-list permits.** They subscript a type (`Callable[..., X]`), use
+  `@dataclass`, call `try_import()` or `find_spec()`, or read `sys.executable` in a parameter list. Only
+  `tests/test_assert_prewarm.py` passes.
+
+Replaying with the hook condition switched off also gives 30 full selections, because `tests/test_cost_guards.py` is
+one of the 10.
+
+Two earlier drafts of the rule searched the loading code for known ways to reach a function and kept the rest. They
+narrowed `9132b3450` to 11 files, for 29 full selections and 42,225 files in total. Review found changes those drafts would have
+missed, such as a function reached through `__globals__`, so that gain was not safe to keep.
 
 ## Why `models/groq.py` still selects every test
 
