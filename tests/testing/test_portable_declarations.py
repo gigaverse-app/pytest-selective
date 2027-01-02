@@ -1,7 +1,23 @@
 """Non-Python adapters use declarations without importing the selection engine."""
 
+import random
 import subprocess
 import sys
+from pathlib import PurePosixPath
+
+import pytest
+import yaml
+from selective_deps import (
+    DIRECTORY_MANIFEST,
+    SIDECAR_SUFFIX,
+    DependencyDeclarationError,
+    contents_node,
+    dependency_edges,
+    is_declaration,
+    match_inputs,
+    parse_manifest,
+)
+from selective_deps.parser import _FileInventory, _match_inputs, _path_pattern
 
 
 def test_portable_api_has_no_pytest_or_selection_imports():
@@ -78,10 +94,6 @@ def test_a_rule_without_inputs_rejects_a_kind():
 
 
 def test_is_declaration_matches_pure_posix_path_semantics():
-    from pathlib import PurePosixPath
-
-    from selective_deps import DIRECTORY_MANIFEST, SIDECAR_SUFFIX, is_declaration
-
     cases = [
         "",
         ".",
@@ -116,10 +128,6 @@ def test_is_declaration_matches_pure_posix_path_semantics():
 
 
 def test_bisect_prefix_narrowing_matches_full_scan_across_glob_edge_cases():
-    import pytest
-    from selective_deps import DependencyDeclarationError, match_inputs
-    from selective_deps.parser import _FileInventory, _match_inputs, _path_pattern
-
     files = {
         ".env",
         ".hidden/a.txt",
@@ -199,9 +207,6 @@ def test_bisect_prefix_narrowing_matches_full_scan_across_glob_edge_cases():
 
 
 def test_dependency_edges_cache_isolates_callers_and_preserves_error_revisions():
-    import pytest
-    from selective_deps import DependencyDeclarationError, contents_node, dependency_edges
-
     files = {
         "a/.gv-dependencies.yaml",
         "a/read.py",
@@ -232,26 +237,48 @@ def test_dependency_edges_cache_isolates_callers_and_preserves_error_revisions()
         dependency_edges(bad_manifests, files, revision="rev-error-2")
 
 
-def test_parse_manifest_matches_between_csafeloader_and_safeloader(monkeypatch):
-    import pytest
-    import yaml
-    from selective_deps import DependencyDeclarationError, parse_manifest
-    from selective_deps import parser as parser_mod
-
-    loaders = [yaml.SafeLoader]
-    if hasattr(yaml, "CSafeLoader"):
-        loaders.append(yaml.CSafeLoader)
-
-    valid_cases = [
-        b"dependencies: []\n",
+def test_parse_manifest_preserves_safeloader_grammar_and_diagnostics():
+    bom_manifest = parse_manifest(
         b'\xef\xbb\xbfdependencies:\n  - inputs: ["a.json"]\n    kind: content\n    reason: "yes"\n',
-    ]
-    for source in valid_cases:
-        results = []
-        for loader in loaders:
-            monkeypatch.setattr(parser_mod, "_YAML_LOADER", loader)
-            results.append(parse_manifest(source, "tree:m.yaml"))
-        assert all(result == results[0] for result in results)
+        "tree:m.yaml",
+    )
+    assert len(bom_manifest.dependencies) == 1
+    assert bom_manifest.dependencies[0].reason == "yes"
+
+    # SafeLoader accepts compact flow mappings and JSON-style surrogate escapes
+    # that libyaml's CSafeLoader rejects.
+    surrogate_manifest = parse_manifest(
+        b'dependencies:\n  - inputs: ["a.json"]\n    reason: "\\ud83d\\ude80"\n',
+        "tree:m.yaml",
+    )
+    assert surrogate_manifest.dependencies[0].reason == "\ud83d\ude80"
+
+    compact_files = {"x.py", "x.py.gv-dependency.yaml", "foo"}
+    compact_edges = dependency_edges(
+        {"x.py.gv-dependency.yaml": b"dependencies: [{inputs:[foo]}]\n"},
+        compact_files,
+        revision="r",
+    )
+    assert compact_edges == {"x.py": {"x.py.gv-dependency.yaml", "foo"}}
+
+    # SafeLoader rejects unquoted '?' wildcards and tab separators that
+    # libyaml's CSafeLoader would silently accept, and retains caret snippets.
+    for rejected in (
+        b"dependencies: [{inputs: [data?.json]}]\n",
+        b"dependencies: [{inputs: [a?.py]}]\n",
+        b"dependencies:\n  - inputs: [a.json]\n    reason:\tx\n",
+    ):
+        with pytest.raises(DependencyDeclarationError) as exc_info:
+            parse_manifest(rejected, "tree:m.yaml")
+        assert "^" in str(exc_info.value)
+
+    wildcard_files = {"x.py", "x.py.gv-dependency.yaml", "ab.py"}
+    with pytest.raises(DependencyDeclarationError):
+        dependency_edges(
+            {"x.py.gv-dependency.yaml": b"dependencies: [{inputs: [a?.py]}]\n"},
+            wildcard_files,
+            revision="r",
+        )
 
     invalid_cases = [
         (b"", "tree:m.yaml"),
@@ -261,22 +288,14 @@ def test_parse_manifest_matches_between_csafeloader_and_safeloader(monkeypatch):
         (b"yes: []\n", "duplicate or non-string YAML key"),
         (b"dependencies:\n  - inputs: [a]\n    <<: {reason: hi}\n", "duplicate or non-string YAML key"),
         (b"---\ndependencies: []\n---\ndependencies: []\n", "tree:m.yaml"),
-        (b"dependencies: [unclosed\n", "tree:m.yaml"),
+        (b"dependencies: [unclosed\n", r"\^"),
     ]
     for source, pattern in invalid_cases:
-        for loader in loaders:
-            monkeypatch.setattr(parser_mod, "_YAML_LOADER", loader)
-            with pytest.raises(DependencyDeclarationError, match=pattern):
-                parse_manifest(source, "tree:m.yaml")
+        with pytest.raises(DependencyDeclarationError, match=pattern):
+            parse_manifest(source, "tree:m.yaml")
 
 
 def test_dependency_edges_randomized_equivalence_with_linear_glob_scan():
-    import random
-
-    import yaml
-    from selective_deps import DependencyDeclarationError, dependency_edges
-    from selective_deps.parser import _FileInventory, _match_inputs, _path_pattern
-
     rnd = random.Random(2027)
     dirs = ["a", "b", "a/b", "c.d", "a/b/é"]
     names = ["x.py", "y.py", "xy.rs", "é.txt", ".hid", "run.test.mjs", "run.json", "z"]

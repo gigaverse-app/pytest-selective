@@ -16,7 +16,6 @@ SIDECAR_SUFFIX = ".gv-dependency.yaml"
 DIRECTORY_MANIFEST = ".gv-dependencies.yaml"
 STEM = "{stem}"
 _DIRECTORY_MANIFEST_SUFFIX = f"/{DIRECTORY_MANIFEST}"
-_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 class DependencyDeclarationError(ValueError):
@@ -52,6 +51,9 @@ class _FileInventory:
     def __init__(self, files: AbstractSet[str]) -> None:
         self.files = files
         self._ordered: list[str] | None = None
+
+    def __contains__(self, path: object) -> bool:
+        return path in self.files
 
     def ordered(self) -> list[str]:
         if self._ordered is None:
@@ -98,6 +100,14 @@ def _first_wildcard(path: str) -> int:
     return star if star < question else question
 
 
+def _candidates_with_prefix(files: AbstractSet[str] | _FileInventory, prefix: str) -> Collection[str]:
+    if isinstance(files, _FileInventory):
+        return files.with_prefix(prefix)
+    if not prefix:
+        return files
+    return [path for path in files if path.startswith(prefix)]
+
+
 def _match_inputs(
     pattern: str, files: AbstractSet[str] | _FileInventory, location: str, directory: str = "."
 ) -> set[str]:
@@ -110,19 +120,12 @@ def _match_inputs(
         raise DependencyDeclarationError(f"{location}: invalid repository-relative dependency pattern {pattern!r}")
     rooted = pattern if directory == "." else f"{directory}/{pattern}"
     cut = _first_wildcard(rooted)
-    file_set = files.files if isinstance(files, _FileInventory) else files
     if cut < 0:
-        targets = {rooted} if rooted in file_set else set()
+        targets = {rooted} if rooted in files else set()
     else:
-        prefix = rooted[:cut]
-        rest = rooted[cut:]
-        candidates: Collection[str] = files.with_prefix(prefix) if isinstance(files, _FileInventory) else file_set
-        if rest == "**" and (cut == 0 or rooted[cut - 1] == "/"):
-            targets = (
-                set(candidates)
-                if isinstance(files, _FileInventory)
-                else {path for path in candidates if path.startswith(prefix)}
-            )
+        candidates = _candidates_with_prefix(files, rooted[:cut])
+        if rooted[cut:] == "**" and (cut == 0 or rooted[cut - 1] == "/"):
+            targets = set(candidates)
         else:
             fullmatch = _path_pattern(rooted).fullmatch
             targets = {path for path in candidates if fullmatch(path)}
@@ -154,7 +157,9 @@ def _check_yaml_keys(node: yaml.Node, seen: set[int]) -> None:
 
 def parse_manifest(source: bytes, location: str) -> DependencyManifest:
     try:
-        loader = _YAML_LOADER(source.decode("utf-8-sig"))
+        # Use SafeLoader unconditionally so acceptance and caret diagnostics stay
+        # identical across environments regardless of whether libyaml is present.
+        loader = yaml.SafeLoader(source.decode("utf-8-sig"))
         try:
             node = loader.get_single_node()
             if node is not None:

@@ -48,7 +48,7 @@ __all__ = [
     "parse_manifest",
 ]
 
-_EDGE_CACHE_MAXSIZE = 8
+_EDGE_CACHE_MAXSIZE = 4
 _edge_cache: OrderedDict[
     tuple[frozenset[str], tuple[tuple[str, bytes], ...]],
     dict[str, frozenset[str]],
@@ -69,14 +69,16 @@ def dependency_edges(
     files_key = files if isinstance(files, frozenset) else frozenset(files)
     manifests_key = tuple(sorted(manifests.items()))
     cache_key: tuple[frozenset[str], tuple[tuple[str, bytes], ...]] | None = (files_key, manifests_key)
+    cached: dict[str, frozenset[str]] | None = None
     try:
         with _edge_cache_lock:
             cached = _edge_cache.get(cache_key)
             if cached is not None:
                 _edge_cache.move_to_end(cache_key)
-                return {reader: set(inputs) for reader, inputs in cached.items()}
     except TypeError:
         cache_key = None
+    if cached is not None:
+        return {reader: set(inputs) for reader, inputs in cached.items()}
 
     expected = {path for path in files_key if is_declaration(path)}
     manifest_paths = set(manifests)
