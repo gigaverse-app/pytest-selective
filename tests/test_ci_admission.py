@@ -41,7 +41,11 @@ def test_public_smoke_is_selected_and_requires_successful_planning():
     path = ROOT / ".github/workflows/public-actions.yml"
     if not path.exists():
         return
-    jobs = yaml.safe_load(path.read_text())["jobs"]
+    workflow = yaml.safe_load(path.read_text())
+    concurrency = workflow["concurrency"]
+    assert concurrency["group"] == "public-actions-${{ github.event.pull_request.number || github.ref }}"
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    jobs = workflow["jobs"]
     smoke = jobs["public-actions"]
     assert smoke["needs"] == "select-tests"
     assert "!cancelled()" in smoke["if"]
@@ -56,16 +60,30 @@ def test_public_smoke_is_selected_and_requires_successful_planning():
     assert gate_step["with"]["lanes"] == "${{ needs.select-tests.outputs.lanes || '{}' }}"
 
 
+def _triggers_pull_request(events: object) -> bool:
+    if isinstance(events, str):
+        return events == "pull_request"
+    if isinstance(events, list):
+        return "pull_request" in events
+    return isinstance(events, dict) and "pull_request" in events
+
+
 def test_pull_request_workflows_cancel_superseded_runs():
+    checked = []
     for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         workflow = yaml.safe_load(path.read_text())
         events = workflow.get("on", workflow.get(True))
-        if not isinstance(events, dict) or "pull_request" not in events:
+        if not _triggers_pull_request(events):
             continue
+        checked.append(path.name)
         concurrency = workflow.get("concurrency")
         assert isinstance(concurrency, dict) and concurrency.get("group"), path.name
         cancel = concurrency.get("cancel-in-progress")
-        assert cancel is True or "pull_request" in str(cancel), path.name
+        assert cancel is True or any(
+            token in str(cancel)
+            for token in ("github.event_name == 'pull_request'", 'github.event_name == "pull_request"')
+        ), path.name
+    assert checked
 
 
 def test_ordinary_pushes_do_not_force_full_tests():
