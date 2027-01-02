@@ -175,7 +175,7 @@ def session(repo: Path, *paths: str) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(repo))
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-c", os.devnull, "--rootdir", str(repo), *paths],
+        [sys.executable, "-m", "pytest", "-q", "-c", "", *paths],
         cwd=repo,
         env=env,
         capture_output=True,

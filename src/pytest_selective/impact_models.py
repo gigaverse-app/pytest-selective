@@ -310,6 +310,8 @@ class RegistrationSource(ImpactModel):
     #: Identifies that code: two versions with equal digests register alike, given equal dependencies.
     digest: str
     source: ParsedSource
+    #: Endings of ``/<path>`` its strings spell; one that fits this module may be a read of its own source.
+    python_files: list[str] = Field(default_factory=list)
 
 
 class DeferredAssignments(ImpactModel):

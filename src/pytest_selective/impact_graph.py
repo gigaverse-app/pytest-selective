@@ -63,7 +63,7 @@ from pytest_selective.impact_models import (
     registration_node,
 )
 from pytest_selective.parse_batch import parse_records
-from pytest_selective.pytest_plugins import declared_plugins, registration_code
+from pytest_selective.pytest_plugins import declared_plugins, python_file_names, registration_code
 
 VERSION = "30"
 OPAQUE_CALLS = {
@@ -444,6 +444,7 @@ def parse_source(source: bytes) -> ParsedSource:
         parsed.registration = RegistrationSource(
             digest=hashlib.sha256(ast.dump(code).encode("utf-8", "surrogatepass")).hexdigest(),
             source=_source_facts(code, dependencies, plugins),
+            python_files=python_file_names(code),
         )
     return parsed
 
@@ -1091,6 +1092,9 @@ def resolve_graph(
     for test in tests:
         if registration := parsed[files[test]].registration:
             registering[test] = source_dependencies(test, registration.source)[0]
+            if f"/{test}".casefold().endswith(tuple(registration.python_files)):
+                # It may read its own source while it loads, where every body shows.
+                registering[test].add(test)
 
     def attach(reader: str, dependencies: set[str]) -> None:
         edges[reader].update(dependencies)

@@ -112,28 +112,18 @@ def declared_plugins(tree: ast.Module) -> list[str] | None:
 
 #: Ways code that runs while a module loads can reach one of its functions without naming it.
 _NAMESPACE_ACCESS = frozenset(
-    {
-        "__dict__",
-        "__import__",
-        "__name__",
-        "_getframe",
-        "currentframe",
-        "dir",
-        "eval",
-        "exec",
-        "f_globals",
-        "f_locals",
-        "get_objects",
-        "getmembers",
-        "getmodule",
-        "globals",
-        "import_module",
-        "locals",
-        "modules",
-        "reload",
-        "stack",
-        "vars",
-    }
+    """
+    __builtins__ __dict__ __import__ __loader__ __name__ __spec__ _current_frames _getframe currentframe dir eval
+    exec exec_module f_globals f_locals get_objects get_referrers getmembers getmodule globals import_module
+    load_module locals modules reload resolve_name run_module run_path stack vars walk_stack
+    """.split()
+)
+#: Ways it can read the module's own source, where every function body shows.
+_SOURCE_ACCESS = frozenset(
+    """
+    __file__ findsource getfile getline getlines getsource getsourcefile getsourcelines glob iglob iterdir listdir
+    rglob scandir walk
+    """.split()
 )
 
 
@@ -157,9 +147,14 @@ def _binds_only_pytest(tree: ast.Module) -> bool:
                     and not (isinstance(node, ast.Import) and alias.name == "pytest")
                 ):
                     return False
-        elif isinstance(node, ast.Name) and node.id == "pytest" and not isinstance(node.ctx, ast.Load):
-            return False
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == "pytest":
+        elif isinstance(node, (ast.Name, ast.Attribute)) and not isinstance(node.ctx, ast.Load):
+            # Replacing `pytest.fixture` changes what decorating does as much as rebinding `pytest`.
+            while isinstance(node, ast.Attribute):
+                node = node.value
+            if isinstance(node, ast.Name) and node.id == "pytest":
+                return False
+        elif not isinstance(node, ast.alias) and "pytest" in (getattr(node, "name", None), getattr(node, "rest", None)):
+            # A definition, an exception handler or a match pattern binds the name without an ast.Name.
             return False
     return True
 
@@ -180,6 +175,15 @@ def _compiles_silently(source: bytes) -> bool:
     return True
 
 
+def _text(value: str | bytes) -> str:
+    return value if isinstance(value, str) else value.decode("latin-1")
+
+
+def _reaches_bodies(names: set[str]) -> bool:
+    """Whether code spelling ``names`` can find a function, or its source, without naming the function."""
+    return bool(names & (_NAMESPACE_ACCESS | _SOURCE_ACCESS))
+
+
 def _mentioned(tree: ast.Module) -> tuple[set[str], set[str]]:
     """
     Names the code could look up, and every word in it.
@@ -197,7 +201,7 @@ def _mentioned(tree: ast.Module) -> tuple[set[str], set[str]]:
         elif isinstance(node, ast.alias):
             names.update(node.name.split("."))
         elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
-            text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+            text = _text(node.value)
             found = re.findall(r"\w+", text)
             words.update(found)
             if not re.search(r"\s", text):
@@ -242,7 +246,7 @@ def registration_code(tree: ast.Module, source: bytes) -> ast.Module:
                 statements.append(header)
         view = ast.Module(body=statements, type_ignores=[])
         names, words = _mentioned(view)
-        if names & _NAMESPACE_ACCESS:
+        if _reaches_bodies(names):
             return tree
         called = {index for index, node in bodies.items() if node.name in words}
         if not called:
@@ -250,6 +254,24 @@ def registration_code(tree: ast.Module, source: bytes) -> ast.Module:
         # A function that runs while the module loads can call others, so look again with its body in.
         for index in called:
             del bodies[index]
+
+
+def python_file_names(code: ast.Module) -> list[str]:
+    """
+    Every caseless ``.py`` name the code's strings spell, as an ending of ``/<path>``.
+
+    ``/a.py`` is a whole name, because a separator comes before it in the string. ``a.py`` may be the end
+    of a longer one that the code builds, as in ``"test_" + "a.py"``. A module that could be building its
+    own name may read its own source, and its bodies with it.
+    """
+    return sorted(
+        {
+            ("/" if separator else "") + name
+            for node in ast.walk(code)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
+            for separator, name in re.findall(r"([/\\]?)([\w.-]*py)\b", _text(node.value).casefold())
+        }
+    )
 
 
 def _header(node: ast.FunctionDef | ast.AsyncFunctionDef, lazy_annotations: bool) -> ast.stmt | None:

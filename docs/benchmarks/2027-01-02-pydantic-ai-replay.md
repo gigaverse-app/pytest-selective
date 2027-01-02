@@ -37,10 +37,11 @@ To attribute a full selection, the head graph was rebuilt with one kind of edge 
 | Test files selected, summed over 50 commits | 43,664 | 42,225 (-3.3%) |
 | `9132b3450`, one test body in `tests/test_cost_guards.py` | 1,450 | 11 |
 | `models/groq.py` edited | 1,451 | 1,451 |
-| A test added to a plugin-declaring test module | 1,451 for all 11 modules | 11 for 8 modules, 1,451 for 3 |
+| A test added to a plugin-declaring test module | 1,451 for all 11 modules | 11 for 6 modules, 1,451 for 5 |
 
-No commit selected a test it did not select before. The three modules that stay global call `vars()` or read `sys.modules`
-or `importlib.import_module` while loading.
+No commit selected a test it did not select before. The five modules that stay global do something while loading that
+could reach a test body: call `vars()`, read `sys.modules`, use `importlib.import_module`, list a directory, or hold a
+string that could complete their own file name (`py`).
 
 ## Why `models/groq.py` still selects every test
 

@@ -43,6 +43,12 @@ FILES = {
 HEAD = 'import pytest\npytest_plugins = ["support"]\n'
 SKIP = 'pytest.skip("not here", allow_module_level=True)'
 
+#: Calls the module's `guard` without spelling its name, through any object that refers to it.
+FIND_GUARD = (
+    '[d["gu" + "ard"]() for d in gc.get_referrers(pytest.importorskip) '
+    'if isinstance(d, dict) and "gu" + "ard" in d and "pytest_" + "plugins" in d]'
+)
+
 
 def owner(*lines: str) -> dict[str, str]:
     return {OWNER: HEAD + "\n".join(lines) + "\ndef test_owner(): assert True\n"}
@@ -73,7 +79,7 @@ def session(repo: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(repo))
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-rfE", "-c", os.devnull, "--rootdir", str(repo), *arguments],
+        [sys.executable, "-m", "pytest", "-q", "-rfE", "-c", "", *arguments],
         cwd=repo,
         env=env,
         capture_output=True,
@@ -120,6 +126,28 @@ TRAPS: dict[str, tuple[dict[str, str | None], dict[str, str | None]]] = {
     "a function looked up on the imported module itself": (
         {**owner("def guard(): pass", "import test_owner as me", 'getattr(me, "gu" + "ard")()')},
         {**owner(f"def guard(): {SKIP}", "import test_owner as me", 'getattr(me, "gu" + "ard")()')},
+    ),
+    "a function called by a replaced pytest.fixture": (
+        {**owner("real = pytest.fixture", "pytest.fixture = lambda f: f()", "@pytest.fixture", "def guard(): pass", "pytest.fixture = real")},
+        {**owner("real = pytest.fixture", "pytest.fixture = lambda f: f()", "@pytest.fixture", f"def guard(): {SKIP}", "pytest.fixture = real")},
+    ),
+    "a function found among live objects": (
+        {**owner("skip = pytest.importorskip", "def guard(): pass", "import gc", FIND_GUARD)},
+        {**owner("skip = pytest.importorskip", f"def guard(): {SKIP}", "import gc", FIND_GUARD)},
+    ),
+    "its own source, read through __file__": (
+        {**owner("def helper(): return 'ready'", f'if "ready" not in open(__file__).read().split("if ")[0]: {SKIP}')},
+        {**owner("def helper(): return 'late'", f'if "ready" not in open(__file__).read().split("if ")[0]: {SKIP}')},
+    ),
+    "its own source, read by its path": (
+        {**owner("def helper(): return 'ready'", f'if "ready" not in open("{OWNER}").read().split("if ")[0]: {SKIP}')},
+        {**owner("def helper(): return 'late'", f'if "ready" not in open("{OWNER}").read().split("if ")[0]: {SKIP}')},
+    ),
+    "its own source, read by a name it builds": (
+        {**owner("def helper(): return 'ready'", "NAME = 'tests/owner/test_' + 'owner.py'",
+                 f'if "ready" not in open(NAME).read().split("NAME")[0]: {SKIP}')},
+        {**owner("def helper(): return 'late'", "NAME = 'tests/owner/test_' + 'owner.py'",
+                 f'if "ready" not in open(NAME).read().split("NAME")[0]: {SKIP}')},
     ),
     "a class body": (
         {**owner("class TestMore:", "    ready = True")},
@@ -197,6 +225,14 @@ LOCAL_CHANGES: dict[str, tuple[dict[str, str | None], dict[str, str | None]]] = 
     "a test body below prose that says modules and eval": (
         {OWNER: '"""Checks how modules eval."""\n' + FILES[OWNER]},
         {OWNER: '"""Checks how modules eval."""\n' + HEAD + "def test_owner(): assert 1 + 1 == 2\n"},
+    ),
+    "a test body in a module that names another test file": (
+        {**owner("NAMES = ['test_other.py']", "def test_more(): assert NAMES")},
+        {**owner("NAMES = ['test_other.py']", "def test_more(): assert NAMES != []")},
+    ),
+    "a test body in a module whose docstring names the file it tests": (
+        {OWNER: '"""Tests of `tests/owner.py`."""\n' + FILES[OWNER]},
+        {OWNER: '"""Tests of `tests/owner.py`."""\n' + HEAD + "def test_owner(): assert 1 + 1 == 2\n"},
     ),
     "a marked test body": (
         {**owner("@pytest.mark.parametrize('n', [1])", "def test_more(n): assert n")},
@@ -356,6 +392,10 @@ def test_the_read_audit_reports_a_read_of_a_registering_module(
         "import tools as pytest\n@pytest.fixture\ndef f(): return 1\n",
         "pytest = tools\n@pytest.fixture\ndef f(): return 1\n",
         "def pytest(): pass\n@pytest.fixture\ndef f(): return 1\n",
+        "try: pass\nexcept ValueError as pytest: pass\n@pytest.fixture\ndef f(): return 1\n",
+        "match {}:\n    case {**pytest}: pass\n@pytest.fixture\ndef f(): return 1\n",
+        "import pytest\npytest.mark.now = run\n@pytest.mark.now\ndef f(): return 1\n",
+        "def f(): return 1\nSOURCES = list(HERE.glob('*'))\n",
         "import pytest\n@pytest.importorskip('x')\ndef f(): return 1\n",
         "@fixture\ndef f(): return 1\n",
         "def __getattr__(name): return 1\n",
@@ -380,6 +420,29 @@ def test_what_a_def_statement_evaluates_is_kept_without_its_body(header: str) ->
     """INVARIANT: defaults and eager annotations run while the module loads; the body does not."""
     source = header + "return 1"
     assert ast.unparse(registration_code(ast.parse(source), source.encode())).split() == [*header.split(), "pass"]
+
+
+@pytest.mark.parametrize(
+    "spelling, may_be_itself",
+    [
+        ("'tests/owner/test_owner.py'", True),
+        ("'test_owner.py'", True),
+        ("'test_' + 'owner.py'", True),
+        ("'test_owner' + '.' + 'py'", True),
+        ("b'TEST_OWNER.PY'", True),
+        ("'tests\\\\owner\\\\test_owner.py'", True),
+        ("'my owner.py'", True),
+        ("'tests/owner.py'", False),
+        ("'test_other.py'", False),
+        ("'numpy'", False),
+    ],
+)
+def test_a_module_that_may_be_naming_itself_keeps_its_whole_file(
+    repo: Path, config: ImpactConfig, cache: GraphCache, spelling: str, may_be_itself: bool
+) -> None:
+    """INVARIANT: loading a module that can read its own source depends on all of it."""
+    snapshot = cache.snapshot(repo, commit_files(repo, {**owner(f"NAME = {spelling}")}), config)
+    assert (OWNER in snapshot.edges[registration_node(OWNER)]) is may_be_itself
 
 
 def test_only_modules_that_register_plugins_record_a_registration() -> None:

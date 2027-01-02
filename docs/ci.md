@@ -130,8 +130,9 @@ depends on a test or fixture body that loading the module does not run, so editi
 selects that module and the other registering modules, not the suite. The whole file
 stays a dependency of every test when the planner cannot prove which bodies run: when
 loading the module reads a namespace (`globals()`, `vars()`, `sys.modules`, `__name__`),
-when the source does not compile without a warning, or when the module is also loaded as
-a plugin.
+lists a directory, could be opening its own source (`__file__`, its own file name) or
+rebinds `pytest` or its attributes, when the source does not compile without a warning,
+or when the module is also loaded as a plugin.
 
 ## Consume JSON in another runner
 
