@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.2](https://github.com/gigaverse-app/pytest-selective/compare/v1.13.1...v1.13.2) (2027-01-02)
+
+
+### Performance
+
+* **selective-deps:** replace quadratic manifest glob scan and pathlib checks ([#208](https://github.com/gigaverse-app/pytest-selective/issues/208)) ([7427970](https://github.com/gigaverse-app/pytest-selective/commit/74279706f4cf62d833bee2befccb1b0d93b4be6b))
+
 ## [1.13.1](https://github.com/gigaverse-app/pytest-selective/compare/v1.13.0...v1.13.1) (2026-12-22)
 
 
