@@ -18,6 +18,7 @@ jobs:
   # holds only what the workflow cannot show.
   select-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read # Receipts are completed steps of earlier runs' jobs.
@@ -122,8 +123,11 @@ jobs:
           lane-keys: '{"contracts":["selection"]}'
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: gigaverse-app/ci-esta/actions/setup-cached-uv@v1
         with:
           python-version: '3.14'
@@ -145,13 +149,34 @@ jobs:
           uv run --no-project --python 3.14
           --with "ci-esta[selection]>=1.48.0,<2.0.0"
           python scripts/check_lane_routing.py
-      - name: Validate GitHub Actions
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+      - name: Collect changed CI files
+        id: ci-changes
+        uses: gigaverse-app/ci-esta/actions/collect-ci-changes@v1
+        with:
+          ci-paths: |
+            .github
+            actions
+      - name: Lint changed CI workflows, actions, and shell scripts
+        if: >-
+          ${{ steps.ci-changes.outputs.workflow-files != '' ||
+              steps.ci-changes.outputs.action-files != '' ||
+              steps.ci-changes.outputs.shell-files != '' }}
+        uses: gigaverse-app/ci-esta/actions/lint-ci-code@v1
+        with:
+          action-files: ${{ steps.ci-changes.outputs.action-files }}
+          workflow-files: ${{ steps.ci-changes.outputs.workflow-files }}
+          shell-files: ${{ steps.ci-changes.outputs.shell-files }}
+          base-sha: ${{ steps.ci-changes.outputs.base-sha }}
+          head-sha: ${{ github.sha }}
   tests:
     needs: select-tests
     if: >-
       ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
           fromJSON(needs.select-tests.outputs.lanes).tests) }}
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -159,6 +184,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Measure runner CPU
+        if: ${{ runner.os == 'Linux' }}
+        uses: gigaverse-app/ci-esta/actions/measure-runner-cpu@v1
       - uses: actions/checkout@v7
       - uses: gigaverse-app/ci-esta/actions/setup-cached-uv@v1
         with:
@@ -167,8 +195,59 @@ jobs:
         uses: gigaverse-app/ci-esta/actions/native-windows-git@v1
       - name: Record coverage runtime
         run: uv run --locked python -m coverage --version
+      - name: Resolve previous test failures
+        id: previous-failures
+        uses: gigaverse-app/ci-esta/actions/resolve-previous-failures@v1
+        with:
+          artifact-pattern: pytest-results-*
+          junit-pattern: '**/junit-*.xml'
+          test-files: pytest
+          output: ${{ runner.temp }}/previous-failures.txt
+      - name: Re-run previously failed tests first
+        if: ${{ steps.previous-failures.outputs.has-failures == 'true' }}
+        shell: bash
+        env:
+          FAILURES_FILE: ${{ steps.previous-failures.outputs.failures-file }}
+          # Keep temporary Git repositories beside the checkout on the work disk.
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          uv run --locked python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          failures_path = Path(os.environ["FAILURES_FILE"])
+          if not failures_path.is_file():
+              sys.exit(0)
+          files = [
+              line.strip()
+              for line in failures_path.read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          if not files:
+              sys.exit(0)
+          print(f"Re-running {len(files)} previously failed test file(s) first: {', '.join(files)}", flush=True)
+          result = subprocess.run(
+              [
+                  sys.executable,
+                  "-m",
+                  "pytest",
+                  "-p",
+                  "no:selective",
+                  "-q",
+                  "--junitxml=junit-previous-failures.xml",
+                  "--",
+                  *files,
+              ]
+          )
+          # Exit code 5 means no tests were collected (for example, deselected on this OS); fall through to the plan.
+          sys.exit(0 if result.returncode == 5 else result.returncode)
+          PY
       - name: Execute the shared affected-file plan
-        run: uv run --locked pytest-selective execute-plan -- -q -n 4 --dist=worksteal --durations=20 --junitxml=test-timings.xml
+        run: uv run --locked pytest-selective execute-plan -- -q -n 4 --dist=worksteal --durations=20 --junitxml=junit-results.xml
         env:
           CI_PLANNER_RESULT: ${{ needs.select-tests.result }}
           CI_TEST_MODE: ${{ needs.select-tests.outputs.mode }}
@@ -179,10 +258,17 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
           TMPDIR: ${{ runner.temp }}
-      - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
-        if: ${{ hashFiles('test-timings.xml') != '' }}
+      - name: Upload JUnit test results
+        if: ${{ always() && hashFiles('junit-*.xml') != '' }}
+        uses: actions/upload-artifact@v7
         with:
-          junit-pattern: test-timings.xml
+          name: pytest-results-${{ matrix.python }}-${{ matrix.os }}
+          path: junit-*.xml
+          retention-days: 7
+      - uses: gigaverse-app/ci-esta/actions/learn-test-timings@v1
+        if: ${{ hashFiles('junit-results.xml') != '' }}
+        with:
+          junit-pattern: junit-results.xml
           artifact-name: test-timings-${{ matrix.python }}-${{ matrix.os }}
       # tests/test_tutorial.py owns the end-to-end tutorial and follows the file plan.
       - uses: actions/upload-artifact@v7
@@ -199,6 +285,7 @@ jobs:
       ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
           fromJSON(needs.select-tests.outputs.lanes).tests) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: gigaverse-app/ci-esta/actions/setup-cached-uv@v1
@@ -221,6 +308,7 @@ jobs:
       ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
           fromJSON(needs.select-tests.outputs.lanes).package) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: gigaverse-app/ci-esta/actions/setup-cached-uv@v1
@@ -251,6 +339,7 @@ jobs:
       ${{ always() && !cancelled() && (needs.select-tests.result != 'success' ||
           fromJSON(needs.select-tests.outputs.lanes).contracts) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: gigaverse-app/ci-esta/actions/setup-cached-uv@v1
@@ -282,6 +371,7 @@ jobs:
     needs: [select-tests, quality, tests, pytest-minimum, distributions, selection-contract]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: gigaverse-app/ci-esta/actions/validation-gate@v1
         with:
