@@ -9,6 +9,7 @@ The checkout's tracked files, including uncommitted edits, become the first comm
 row commits a one-line change to one path, plans it against that first commit, and resets.
 """
 
+import json
 import shutil
 import subprocess
 import sys
@@ -38,13 +39,16 @@ ROUTES: dict[str, set[str]] = {
     # A file no job runs and no test reads.
     "actions/plan-lanes/helper.py": NOTHING,
     "actions/README.md": NOTHING,
-    # Distributions and the metadata test read the README; the replay reads its own report.
-    "README.md": {"tests", "package"},
+    # Distributions embed both READMEs; tests/test_distribution_metadata.py only tests pure metadata parsing.
+    "README.md": PACKAGE,
+    "declarations/README.md": PACKAGE,
     "contracts/selection/verified-report.md": {"contracts"},
     "LICENSE": PACKAGE,
     "CONTRIBUTING.md": NOTHING,
     "docs/ci.md": NOTHING,
     "docs/benchmarks/data.json": NOTHING,
+    # tests/test_python_api.py checks every exported symbol listed on this page.
+    "docs/python-api.md": TESTS,
     # Read the Docs dependencies are not the test environment.
     "documentation/requirements.txt": NOTHING,
     "documentation/requirements.in": NOTHING,
@@ -61,11 +65,13 @@ ROUTES: dict[str, set[str]] = {
     ".github/workflows/release.yml": TESTS,
     ".github/workflows/ci.yml": TESTS,
     # The planner reads the lane files, so they reach every lane.
+    ".github/ci-lanes.json": EVERY,
     ".github/test-lanes.json": EVERY,
     ".github/plan-lanes.json": EVERY,
     "scripts/ci_file_config.py": EVERY,
-    # The package lane runs the distribution checks; the smoke step runs only when the tests lane is planned.
-    "scripts/check_metadata.py": {"package", "tests"},
+    # The package lane runs the distribution checks; the pure metadata helper is also unit-tested.
+    "scripts/check_metadata.py": PACKAGE,
+    "scripts/distribution_metadata.py": {"package", "tests"},
     "scripts/smoke_distribution.py": {"package", "tests"},
     "scripts/tutorial.py": {"package", "tests"},
     # Scripts no job runs and no test imports.
@@ -146,7 +152,7 @@ def check_release_routing() -> None:
                 assert job_admitted(jobs[job], {"needs": needs}) == expected, job
             assert gate_requires(jobs, job, {"needs": needs}, gate=gate) == expected, job
         if verified:
-            assert not outputs["receipt"] and not outputs["contract-receipt"]
+            assert json.loads(outputs["receipts"]) == {} and json.loads(outputs["contract-receipts"]) == {}
 
 
 def main() -> int:

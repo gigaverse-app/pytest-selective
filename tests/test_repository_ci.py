@@ -7,6 +7,7 @@
 # gv:test-dependency: .github/workflows/public-actions.yml
 # gv:test-dependency: .github/workflows/weekly-checkpoint.yml
 # gv:test-dependency: release-please-config.json
+# gv:test-dependency: declarations/pyproject.toml
 
 import json
 import tomllib
@@ -188,6 +189,7 @@ def test_workspace_release_tracks_the_configured_package_and_members():
 def test_documentation_only_commit_selects_no_test_file(tmp_path):
     init(tmp_path)
     write(tmp_path, "pyproject.toml", (ROOT / "pyproject.toml").read_text())
+    write(tmp_path, "declarations/pyproject.toml", (ROOT / "declarations/pyproject.toml").read_text())
     write(tmp_path, "src/sample.py", "VALUE = 1")
     write(tmp_path, "tests/test_sample.py", "from sample import VALUE\ndef test_value(): assert VALUE")
     documentation = ("docs/ci.md", "documentation/requirements.in", "documentation/requirements.txt", "mkdocs.yml")
@@ -281,6 +283,7 @@ def test_tutorial_executes_through_selected_pytest_without_a_second_matrix_run()
 def test_repository_file_plan_skips_docs_and_follows_imports(tmp_path, path, expected):
     init(tmp_path)
     write(tmp_path, "pyproject.toml", (ROOT / "pyproject.toml").read_text())
+    write(tmp_path, "declarations/pyproject.toml", (ROOT / "declarations/pyproject.toml").read_text())
     write(tmp_path, "src/sample.py", "VALUE = 1")
     write(tmp_path, "tests/test_sample.py", "from sample import VALUE\ndef test_value(): assert VALUE")
     write(tmp_path, "tests/test_other.py", "def test_other(): pass")
@@ -300,6 +303,7 @@ def test_repository_file_plan_skips_docs_and_follows_imports(tmp_path, path, exp
 def test_subprocess_plugin_readers_declare_their_runtime(tmp_path, reader):
     init(tmp_path)
     write(tmp_path, "pyproject.toml", (ROOT / "pyproject.toml").read_text())
+    write(tmp_path, "declarations/pyproject.toml", (ROOT / "declarations/pyproject.toml").read_text())
     write(tmp_path, "src/pytest_selective/__init__.py")
     write(tmp_path, "src/pytest_selective/plugin.py", "VALUE = 1")
     write(tmp_path, "src/pytest_selective/__main__.py", "VALUE = 1")
@@ -321,6 +325,7 @@ def test_the_repositorys_own_pytest_plugin_reaches_every_test(tmp_path):
     # project loads it into every session, including tests that never import it.
     init(tmp_path)
     write(tmp_path, "pyproject.toml", (ROOT / "pyproject.toml").read_text())
+    write(tmp_path, "declarations/pyproject.toml", (ROOT / "declarations/pyproject.toml").read_text())
     write(tmp_path, "src/pytest_selective/__init__.py")
     write(tmp_path, "src/pytest_selective/plugin.py", "VALUE = 1")
     write(tmp_path, "tests/test_unrelated.py", "def test_unrelated(): pass")

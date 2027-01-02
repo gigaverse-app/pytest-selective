@@ -13,6 +13,7 @@
       ".python-version"
     ],
     "pytest_policy": {
+      "declarations/pyproject.toml": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
       "pyproject.toml": "7a78d68735c0e3b091962244620d3a17557951123c645970638f15d3a737d987"
     }
   },
@@ -36,6 +37,7 @@
     "pyproject.toml",
     "**/uv.lock",
     "uv.lock",
+    ".github/ci-lanes.json",
     ".github/plan-lanes.json",
     ".github/test-lanes.json",
     ".github/workflows/ci.yml",

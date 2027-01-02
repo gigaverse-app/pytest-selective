@@ -1,5 +1,7 @@
 """Every name the supported-API page lists stays importable, so adopters cannot break silently."""
 
+# gv:test-dependency: docs/python-api.md
+
 import importlib
 import re
 from pathlib import Path
