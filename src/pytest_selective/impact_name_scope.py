@@ -42,7 +42,7 @@ from pytest_selective.impact_graph import (
     seed_nodes,
     union_edges,
 )
-from pytest_selective.impact_models import ImpactConfig, NameScopedModule, Snapshot, file_of
+from pytest_selective.impact_models import ImpactConfig, NameScopedModule, Snapshot
 
 #: Methods that change the name they are called on, as a statement (``SCHEDULE.update({...})``).
 _MUTATORS = frozenset({"append", "extend", "insert", "update", "setdefault", "add"})
@@ -416,7 +416,7 @@ def _declared_name_readers(repo: Path, snapshot: Snapshot, config: ImpactConfig,
     """
     contents = contents_node(module.file)
     path = module.file.encode()
-    readers = {file_of(reader) for reader, dependencies in snapshot.edges.items() if contents in dependencies}
+    readers = {reader for reader, dependencies in snapshot.edges.items() if contents in dependencies}
     sidecars = {test + SIDECAR_SUFFIX: test for test in snapshot.tests}
     sidecar_oids = {name: snapshot.files[name] for name in sidecars if name in snapshot.files}
     if sidecar_oids:

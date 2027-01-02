@@ -7,9 +7,6 @@ names the changed module, first shown with a real pytest session, so dropping it
 failing test. `tests/test_unrelated.py` never loads the package and must stay out every time.
 """
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +15,7 @@ from pytest_selective.impact_graph import GraphCache
 from pytest_selective.impact_models import ImpactConfig
 from pytest_selective.impact_selection import affected
 from tests.testing.git_repo import commit, init, write
+from tests.testing.pytest_session import run_isolated_pytest
 
 TEST = "tests/test_lib.py"
 #: Trap to (files, the changed file, its new content).
@@ -171,19 +169,6 @@ TRAPS: dict[str, tuple[dict[str, str], str, str]] = {
 }  # fmt: skip
 
 
-def session(repo: Path, *paths: str) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(repo))
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-c", "", *paths],
-        cwd=repo,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-
-
 @pytest.mark.parametrize("trap", TRAPS)
 def test_a_change_behind_a_barrel_or_deferred_import_selects_the_test_it_breaks(tmp_path: Path, trap: str) -> None:
     """INVARIANT: a test that fails on a change is selected, however indirectly it loads the changed file."""
@@ -194,12 +179,12 @@ def test_a_change_behind_a_barrel_or_deferred_import_selects_the_test_it_breaks(
         write(repo, path, text)
     write(repo, "tests/test_unrelated.py", "def test_unrelated(): assert True\n")
     base = commit(repo)
-    passed = session(repo, "tests")
+    passed = run_isolated_pytest(repo, "tests")
     assert passed.returncode == 0, passed.stdout + passed.stderr
     write(repo, changed, content)
     head = commit(repo)
-    assert session(repo, TEST).returncode != 0
-    assert session(repo, "tests/test_unrelated.py").returncode == 0
+    assert run_isolated_pytest(repo, TEST).returncode != 0
+    assert run_isolated_pytest(repo, "tests/test_unrelated.py").returncode == 0
     cache = GraphCache(tmp_path / "cache.db")
     try:
         selected = affected(repo, base, head, ImpactConfig(test_roots=["tests"]), cache).selected

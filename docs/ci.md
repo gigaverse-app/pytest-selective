@@ -122,39 +122,15 @@ that module and the shared shard planner keeps the selected tests together in
 one process. CI-esta uses this planner too. This preserves fixture and hook
 registration without executing the registering test multiple times.
 
-Every test depends on a test module that registers plugins: an import error or a
-module-level skip there leaves the plugin out of the session. An edit to one therefore
-selects every test, with one exception. Editing, adding or removing a top-level `test_*`
-function selects only the registering modules when nothing else in the file, or in the
-session's hooks, could run or read that function:
+Every test depends on the whole of a test module that registers plugins, so editing
+one, even a single test body, selects every test. Nothing narrower is safe in general:
+an import error or a module-level skip there leaves the plugin out of the session, and
+hooks, fixtures and other tests can read any function the module defines. To keep test
+edits scoped, declare `pytest_plugins` in the root `conftest.py` instead.
 
-- Every other statement in the module is a docstring, a plain import above the first
-  definition, a literal assignment, `pytest_plugins`, a `pytest.mark` or `pytest.param`
-  value, a function decorated only with those or `pytest.fixture`, or a class with no
-  bases and only such statements inside. Anything else keeps the whole file: any other
-  call, decorator or attribute, `if`, `with`, `try`, a base class, a star import, or a
-  module-level `__getattr__` or `pytest_*` hook.
-- No other code in the file mentions the test's name.
-- No session-wide file (a conftest, a registered plugin, or a first-party module they
-  reach) defines, imports or names a pytest hook other than `pytest_addoption`,
-  `pytest_configure` and `pytest_unconfigure`, or uses `.session`. Collection hooks and
-  session fixtures can read any collected function, down to its docstring.
-
-Fixtures, setup and teardown functions, helpers and classes always count as shared, so
-editing one selects every test. Write annotations under
-`from __future__ import annotations`; without it only bare names and `pytest` types pass.
-
-What this does not see, for these modules as for any other test module:
-
-- A test body that changes shared state, such as an environment variable or a value in
-  another module, can break a later test that is no longer selected. So can a fixture
-  that inspects the test it runs for and stores what it found.
-- The compile check uses the planner's Python. Syntax that only the Python running the
-  tests rejects stops the module loading, and other files' tests then fail without being
-  selected. The edited module is selected, and fails.
-- A module that scans or computes file paths must declare what it reads. An imported
-  helper or a fixture that globs the test directory is one.
-- Third-party plugins are not inspected.
+Write the declaration in the module that pytest loads. A `pytest_plugins` that arrives
+through `from module import *` is not detected, so a change to that plugin can miss the
+tests that use it.
 
 ## Consume JSON in another runner
 
