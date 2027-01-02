@@ -81,6 +81,65 @@ def test_quality_checks_the_lane_routing_and_wiring_with_ci_esta():
     assert "--lanes .github/test-lanes.json" in check
 
 
+def test_quality_lints_changed_ci_workflows_and_actions():
+    steps = ci_jobs()["quality"]["steps"]
+    checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout.get("with", {}).get("fetch-depth") == 0
+    collect = next(step for step in steps if step.get("uses") == "gigaverse-app/ci-esta/actions/collect-ci-changes@v1")
+    ci_paths = {line.strip() for line in str(collect.get("with", {}).get("ci-paths", "")).splitlines() if line.strip()}
+    assert {".github", "actions"} <= ci_paths
+    lint = next(step for step in steps if step.get("uses") == "gigaverse-app/ci-esta/actions/lint-ci-code@v1")
+    assert steps.index(collect) < steps.index(lint)
+    collect_id = collect["id"]
+    for output in ("workflow-files", "action-files", "shell-files"):
+        assert f"steps.{collect_id}.outputs.{output}" in str(lint.get("if", ""))
+    assert lint["with"] == {
+        "action-files": f"${{{{ steps.{collect_id}.outputs.action-files }}}}",
+        "workflow-files": f"${{{{ steps.{collect_id}.outputs.workflow-files }}}}",
+        "shell-files": f"${{{{ steps.{collect_id}.outputs.shell-files }}}}",
+        "base-sha": f"${{{{ steps.{collect_id}.outputs.base-sha }}}}",
+        "head-sha": "${{ github.sha }}",
+    }
+
+
+def test_tests_job_measures_linux_cpu_and_reruns_previous_failures_first():
+    tests_job = ci_jobs()["tests"]
+    assert tests_job["permissions"] == {"contents": "read", "actions": "read"}
+    steps = tests_job["steps"]
+    cpu = steps[0]
+    assert cpu["uses"] == "gigaverse-app/ci-esta/actions/measure-runner-cpu@v1"
+    assert "runner.os == 'Linux'" in str(cpu.get("if", ""))
+    resolve = next(
+        step for step in steps if step.get("uses") == "gigaverse-app/ci-esta/actions/resolve-previous-failures@v1"
+    )
+    assert resolve["with"]["artifact-pattern"] == "pytest-results-*"
+    assert resolve["with"]["junit-pattern"] == "**/junit-*.xml"
+    assert resolve["with"]["test-files"] == "pytest"
+    resolve_id = resolve["id"]
+    rerun = next(step for step in steps if f"steps.{resolve_id}.outputs.has-failures == 'true'" in str(step.get("if")))
+    assert rerun.get("shell") == "bash"
+    assert rerun["env"]["JUNIT_OUTPUT"] == "${{ runner.temp }}/junit-previous-failures.xml"
+    assert "--junitxml={os.environ['JUNIT_OUTPUT']}" in rerun["run"]
+    execute = next(step for step in steps if "pytest-selective execute-plan" in step.get("run", ""))
+    assert "--junitxml=junit-results.xml" in execute["run"]
+    assert steps.index(resolve) < steps.index(rerun) < steps.index(execute)
+    upload = next(
+        step
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and step.get("with", {}).get("name") == "pytest-results-${{ matrix.python }}-${{ matrix.os }}"
+    )
+    assert "always()" in str(upload.get("if", ""))
+    upload_paths = {line.strip() for line in str(upload["with"]["path"]).splitlines() if line.strip()}
+    assert upload_paths == {"${{ runner.temp }}/junit-previous-failures.xml", "junit-results.xml"}
+    assert upload["with"]["if-no-files-found"] == "ignore"
+    assert upload["with"]["overwrite"] is True
+    assert steps.index(execute) < steps.index(upload)
+    learn = next(step for step in steps if step.get("uses") == "gigaverse-app/ci-esta/actions/learn-test-timings@v1")
+    assert learn["with"]["junit-pattern"] == "junit-results.xml"
+    assert "hashFiles('junit-results.xml')" in str(learn.get("if", ""))
+
+
 def test_distributions_follow_the_package_lane_and_smoke_follows_runtime_selection():
     jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     distributions = jobs["distributions"]

@@ -99,3 +99,18 @@ def test_ordinary_pushes_do_not_force_full_tests():
                     full = step.get("with", {}).get("full", "auto")
                     assert "github.event_name != 'pull_request'" not in str(full), path
                     assert full == "auto" or "workflow_dispatch" in str(full), path
+
+
+def test_every_non_reusable_workflow_job_declares_timeout_minutes():
+    checked = []
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        jobs = yaml.safe_load(path.read_text()).get("jobs", {})
+        for name, job in jobs.items():
+            # Reusable workflow caller jobs cannot declare timeout-minutes.
+            if "uses" in job:
+                assert "timeout-minutes" not in job, (path.name, name)
+                continue
+            checked.append((path.name, name))
+            timeout = job.get("timeout-minutes")
+            assert isinstance(timeout, int) and not isinstance(timeout, bool) and timeout > 0, (path.name, name)
+    assert checked
