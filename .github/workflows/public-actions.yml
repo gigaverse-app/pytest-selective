@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: public-actions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   select-tests:
     runs-on: ubuntu-latest
@@ -87,4 +90,5 @@ jobs:
       - uses: ./actions/validation-gate
         with:
           needs: ${{ toJSON(needs) }}
+          lanes: ${{ needs.select-tests.outputs.lanes || '{}' }}
           lane-jobs: '{"public-actions":["tests"]}'
