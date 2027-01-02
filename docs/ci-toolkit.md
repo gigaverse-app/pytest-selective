@@ -27,8 +27,8 @@ explicit reruns retain independent concurrency groups. Full main/manual and
 package-only compatibility checks remain attached to their lanes.
 
 The tests lane reuses earlier proof. Each of its seven jobs (six Python × OS cells
-and `pytest-minimum`) ends with a CI-esta completion receipt bound to the inputs
-in [.github/validation-inputs.json](../.github/validation-inputs.json) and the
+and `pytest-minimum`) ends with a CI-esta per-lane completion receipt bound to its
+declared inputs in [.github/ci-lanes.json](../.github/ci-lanes.json) and the
 selected test files. When every one of them already passed on a first attempt
 for identical inputs and selection, `select-tests` reports the lane as `false`
 and its jobs do not start. That happens after a squash merge of an up-to-date
@@ -36,8 +36,9 @@ PR, on a version-only release PR, and on a PR push that changes nothing the
 tests read. A `PR evidence #N head SHA` step ties each PR run to its pull
 request, because GitHub often leaves that link out. The distribution smoke test
 still follows the plan before reuse (`planned`), and partial proof runs the
-whole lane. The contract lane works the same way with its own receipt and inputs
-(including `README.md`, which its README check reads).
+whole lane. The contract lane works the same way with its own per-lane receipt
+and scoped inputs in `.github/ci-lanes.json` (covering `contracts/selection/`
+inputs and `verified-report.md`, while excluding unrelated docs and READMEs).
 
 CI-esta decides admission: each evidence step gets the planned lanes and
 `lane-keys`, the keys of every job a lane gates, and reports `admitted-lanes`.

@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.check_metadata import check_metadata
+from scripts.distribution_metadata import check_metadata
 
 
 def test_utf8_description_round_trips() -> None:

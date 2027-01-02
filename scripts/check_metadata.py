@@ -1,23 +1,14 @@
 """Prove both release archives contain the current package README as their description."""
+# gv:test-dependency: scripts/distribution_metadata.py
 
-import email.policy
 import tarfile
 import tomllib
 import zipfile
-from email.parser import Parser
 from pathlib import Path
 
+from distribution_metadata import check_metadata
+
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def check_metadata(raw: bytes, readme: str, version: str, project: str = "pytest-selective") -> None:
-    metadata = Parser(policy=email.policy.default).parsestr(raw.decode("utf-8"))
-    assert metadata["Name"] == project, "wrong distribution name"
-    assert metadata.get_all("Version") == [version], "unexpected distribution version"
-    assert metadata["Description-Content-Type"] == "text/markdown", "README must render as Markdown"
-    description = metadata.get_payload()
-    assert isinstance(description, str), "expected a text description"
-    assert description.strip() == readme.strip(), "distribution description differs from README.md"
 
 
 def main() -> None:

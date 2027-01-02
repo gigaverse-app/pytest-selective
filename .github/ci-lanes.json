@@ -1,0 +1,116 @@
+{
+  "global_inputs": [
+    ".github/ci-lanes.json",
+    ".github/workflows/ci.yml",
+    ".python-version",
+    "declarations/pyproject.toml",
+    "declarations/src/**",
+    "pyproject.toml",
+    "src/**",
+    "uv.lock"
+  ],
+  "lanes": {
+    "py3.11-ubuntu-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "py3.11-windows-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "py3.11-macos-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "py3.14-ubuntu-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "py3.14-windows-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "py3.14-macos-latest": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "minimum": {
+      "inputs": [
+        ".github/plan-lanes.json",
+        ".github/test-lanes.json",
+        ".github/workflows/*.yml",
+        "action.yml",
+        "actions/*/action.yml",
+        "docs/python-api.md",
+        "release-please-config.json",
+        "scripts/**",
+        "tests/**"
+      ]
+    },
+    "selection": {
+      "inputs": [
+        "contracts/selection/*.ini",
+        "contracts/selection/*.json",
+        "contracts/selection/*.py",
+        "contracts/selection/*.qnt",
+        "contracts/selection/*.yaml",
+        "contracts/selection/verified-report.md",
+        "tests/testing/git_repo.py"
+      ]
+    }
+  }
+}
