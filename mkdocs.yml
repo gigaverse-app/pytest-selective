@@ -89,6 +89,7 @@ extra:
   - docs/benchmarks/2026-10-22-routing.md
   - docs/benchmarks/2026-10-22.md
   - docs/benchmarks/2026-10-23-windows-saleor.md
+  - docs/benchmarks/2027-01-02-pydantic-ai-replay.md
   - docs/benchmarks/windows-runtime.md
   - docs/case-studies.md
   - docs/ci-toolkit.md
@@ -129,6 +130,7 @@ nav:
   - Docs-only CI routing savings: docs/benchmarks/2026-10-22-routing.md
   - Due and obligation selection results: docs/benchmarks/2026-10-22.md
   - Windows and Saleor critical-path fixes: docs/benchmarks/2026-10-23-windows-saleor.md
+  - Replaying 50 pydantic-ai commits: docs/benchmarks/2027-01-02-pydantic-ai-replay.md
   - Windows Git runtime measurements: docs/benchmarks/windows-runtime.md
 - Compare and combine tools:
   - Related tools: ecosystem.md

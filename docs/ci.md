@@ -122,6 +122,16 @@ that module and the shared shard planner keeps the selected tests together in
 one process. CI-esta uses this planner too. This preserves fixture and hook
 registration without executing the registering test multiple times.
 
+Every test depends on the whole of a test module that registers plugins, so editing
+one, even a single test body, selects every test. Nothing narrower is safe in general:
+an import error or a module-level skip there leaves the plugin out of the session, and
+hooks, fixtures and other tests can read any function the module defines. To keep test
+edits scoped, declare `pytest_plugins` in the root `conftest.py` instead.
+
+Write the declaration in the module that pytest loads. A `pytest_plugins` that arrives
+through `from module import *` is not detected, so a change to that plugin can miss the
+tests that use it.
+
 ## Consume JSON in another runner
 
 Run `pytest-selective affected ... --output selection.json` and inspect its exit
