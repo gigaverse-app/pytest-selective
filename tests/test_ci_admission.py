@@ -44,11 +44,28 @@ def test_public_smoke_is_selected_and_requires_successful_planning():
     jobs = yaml.safe_load(path.read_text())["jobs"]
     smoke = jobs["public-actions"]
     assert smoke["needs"] == "select-tests"
+    assert "!cancelled()" in smoke["if"]
     assert "needs.select-tests.result != 'success'" in smoke["if"]
     assert "lanes" in smoke["if"]
     assert any(
         "exit 1" in step.get("run", "") and "needs.select-tests.result" in step.get("if", "") for step in smoke["steps"]
     )
+    gate = jobs["gate"]
+    assert gate["if"] == "${{ !cancelled() }}"
+    (gate_step,) = [step for step in gate["steps"] if step.get("uses") == "./actions/validation-gate"]
+    assert gate_step["with"]["lanes"] == "${{ needs.select-tests.outputs.lanes || '{}' }}"
+
+
+def test_pull_request_workflows_cancel_superseded_runs():
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text())
+        events = workflow.get("on", workflow.get(True))
+        if not isinstance(events, dict) or "pull_request" not in events:
+            continue
+        concurrency = workflow.get("concurrency")
+        assert isinstance(concurrency, dict) and concurrency.get("group"), path.name
+        cancel = concurrency.get("cancel-in-progress")
+        assert cancel is True or "pull_request" in str(cancel), path.name
 
 
 def test_ordinary_pushes_do_not_force_full_tests():
